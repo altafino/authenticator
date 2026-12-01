@@ -35,8 +35,9 @@ mod metadata;
 mod scrapper;
 
 pub use cache::{
-    FLATPAK_APP_ID, ICON_SIZES, INVALID_IMAGE_URI, cache_name, cached_icon, default_cache_dir,
-    fetch_and_cache, flatpak_cache_dir,
+    FLATPAK_APP_ID, ICON_SIZES, INVALID_IMAGE_URI, MAX_CUSTOM_IMAGE_BYTES, cache_name, cached_icon,
+    custom_image_name, default_cache_dir, fetch_and_cache, flatpak_cache_dir, remove_cached,
+    store_custom_image,
 };
 pub use error::Error;
 pub use favicon::Favicon;

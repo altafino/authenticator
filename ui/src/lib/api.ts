@@ -50,6 +50,8 @@ export interface Account {
   counter: number;
   provider: Provider;
   has_secret: boolean;
+  /** This app's own icon for the account (overrides the provider image), or null. */
+  icon: string | null;
 }
 
 export interface Group {
@@ -138,6 +140,12 @@ export const api = {
   setPinned: (dbPath: string, id: number, pinned: boolean) => invoke<void>("set_pinned", { dbPath, id, pinned }),
   setOrder: (dbPath: string, section: Section, ids: number[]) => invoke<void>("set_order", { dbPath, section, ids }),
   resetOrder: (dbPath: string) => invoke<void>("reset_order", { dbPath }),
+  /** Provider image, shared with GNOME Authenticator. `path: null` goes back to the website icon. */
+  setProviderImage: (id: number, path: string | null) => invoke<void>("set_provider_image", { id, path }),
+  /** Account icon, this app only. `path: null` removes it. */
+  setAccountIcon: (dbPath: string, id: number, path: string | null) =>
+    invoke<void>("set_account_icon", { dbPath, id, path }),
+  accountIcon: (name: string, size: 32 | 96) => invoke<string | null>("account_icon", { name, size }),
   codes: () => invoke<Code[]>("codes"),
   hotpAdvance: (id: number) => invoke<number>("hotp_advance", { id }),
   addAccount: (account: {

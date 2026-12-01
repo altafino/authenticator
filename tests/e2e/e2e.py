@@ -12,9 +12,12 @@ across restart.
 import base64
 import json
 import os
+import sqlite3
+import struct
 import subprocess
 import time
 import urllib.request
+import zlib
 
 WD = os.environ["E2E_WD"]
 BIN = os.environ["E2E_BIN"]
@@ -292,10 +295,101 @@ def about(app):
     app.click_text("About")
     app.wait_text("Git repo")
     t = app.text()
-    check("v0.1.0" in t and "altafino" in t and "github.com/altafino/authenticator" in t, "About shows release, author and repo")
+    version = json.load(open(os.path.join(os.path.dirname(__file__), "..", "..", "src-tauri", "tauri.conf.json")))["version"]
+    check(f"v{version}" in t and "altafino" in t and "github.com/altafino/authenticator" in t, "About shows release, author and repo")
     app.shot("about")
     app.click_text("✕")
     time.sleep(0.3)
+
+
+def png(path, w, h, rgb):
+    """Write a solid-colour RGB PNG (no image library needed)."""
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    data += chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    open(path, "wb").write(data)
+
+
+def invoke(app, cmd, args=None):
+    return app.js("return window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])", cmd, args or {})
+
+
+def reload_list(app):
+    # Closing any dialog reloads the list (Main.closeAll).
+    app.click_text("☰")
+    app.click_text("Providers")
+    app.wait_text("Providers")
+    app.click_text("✕")
+    time.sleep(0.8)
+
+
+def row_img(app, label):
+    return app.js(
+        "const r=[...document.querySelectorAll('[data-account-id]')].find(r=>r.querySelector('.name').innerText.trim()===arguments[0]);"
+        "const i=r&&r.querySelector('img');return i?i.getAttribute('src'):null",
+        label,
+    )
+
+
+def icons(app):
+    print("custom icons")
+    red, blue = os.path.join(WORK, "red.png"), os.path.join(WORK, "blue.png")
+    png(red, 40, 40, (220, 30, 30))
+    png(blue, 60, 20, (30, 30, 220))
+    view = invoke(app, "accounts")
+    db_path = view["db_path"]
+    delta = next(g for g in view["groups"] if g["provider"]["name"] == "Delta")
+    d1 = delta["accounts"][0]
+
+    # Per-account icon: this app only.
+    invoke(app, "set_account_icon", {"dbPath": db_path, "id": d1["id"], "path": red})
+    reload_list(app)
+    app.wait(lambda: (row_img(app, d1["name"]) or "").startswith("data:image/png"), "account icon rendered")
+    acct_src = row_img(app, d1["name"])
+    st = json.load(open(os.path.join(SETTINGS_DIR, "settings.json")))
+    check(str(d1["id"]) in st["layout"][db_path]["icons"], "account icon recorded in this app's settings only")
+
+    # Provider image: upstream layout, visible to GNOME Authenticator.
+    invoke(app, "set_provider_image", {"id": delta["provider"]["id"], "path": blue})
+    uri = sqlite3.connect(db_path).execute("SELECT image_uri FROM providers WHERE id=?", (delta["provider"]["id"],)).fetchone()[0]
+    cache = os.path.join(os.environ["XDG_CACHE_HOME"], "authenticator", "favicons")
+    check(bool(uri) and "/" not in uri and all(os.path.isfile(os.path.join(cache, f"{uri}_{n}x{n}")) for n in (32, 96)),
+          "provider image stored as image_uri + {uri}_32x32/_96x96 in the favicon cache")
+    reload_list(app)
+    others = [a["name"] for a in delta["accounts"][1:]]
+    if others:
+        app.wait(lambda: (row_img(app, others[0]) or "").startswith("data:image/png"), "provider image on other accounts")
+    check(row_img(app, d1["name"]) == acct_src, "account icon wins over the provider image")
+
+    # Remove the account icon: falls back to the provider image.
+    invoke(app, "set_account_icon", {"dbPath": db_path, "id": d1["id"], "path": None})
+    reload_list(app)
+    app.wait(lambda: (row_img(app, d1["name"]) or "") not in ("", acct_src), "fallback to provider image")
+    st = json.load(open(os.path.join(SETTINGS_DIR, "settings.json")))
+    check(not st.get("layout", {}).get(db_path, {}).get("icons"), "account icon entry removed")
+    check(not any(f.startswith(f"{d1['id']}-") for f in os.listdir(os.path.join(SETTINGS_DIR, "account-icons"))),
+          "account icon files removed")
+
+    # Not an image: refused, nothing changes.
+    txt = os.path.join(WORK, "notes.txt")
+    open(txt, "w").write("hello")
+    err = app.js("return window.__TAURI_INTERNALS__.invoke('set_account_icon', arguments[0]).then(()=>null, e=>String(e))",
+                 {"dbPath": db_path, "id": d1["id"], "path": txt})
+    check(err and "not an image" in err, f"non-image refused ({err})")
+    app.shot("icons")
+
+    print("account details icon controls")
+    invoke(app, "set_account_icon", {"dbPath": db_path, "id": d1["id"], "path": red})
+    reload_list(app)
+    app.js("document.querySelector(`[data-account-id=\"${arguments[0]}\"] button[aria-label^=Details]`).click()", d1["id"])
+    app.wait_text("This account only")
+    t = app.text()
+    check("Remove" in t and "Reset" in t and "also shown in GNOME Authenticator" in t, "details offer account and provider image controls")
+    app.shot("details-icons")
+    app.click_text("Cancel")
+    time.sleep(0.5)
 
 
 def lock(app):
@@ -325,6 +419,7 @@ def main():
         expected = app.sections()
         app.shot("before-restart")
         about(app)
+        icons(app)
         lock(app)
     finally:
         app.close()
