@@ -8,7 +8,21 @@
   import Modal from "./Modal.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
 
-  let { account, code, now, onclose }: { account: Account; code: Code | undefined; now: number; onclose: () => void } = $props();
+  let {
+    account,
+    code,
+    now,
+    pinned,
+    ontogglepin,
+    onclose,
+  }: {
+    account: Account;
+    code: Code | undefined;
+    now: number;
+    pinned: boolean;
+    ontogglepin: () => Promise<void> | void;
+    onclose: () => void;
+  } = $props();
 
   let name = $state(untrack(() => account.name));
   let providerName = $state(untrack(() => account.provider.name));
@@ -75,6 +89,11 @@
         {#if code?.valid_until}<div class="small muted">{Math.ceil(code.valid_until - now)} s left</div>{/if}
         {#if !account.has_secret}<div class="small danger-text">Secret missing — import it from a backup</div>{/if}
       </div>
+    </div>
+
+    <div class="row">
+      <button aria-pressed={pinned} onclick={ontogglepin}>{pinned ? "Unpin from top" : "Pin to top"}</button>
+      <span class="small muted">Ctrl+D in the list</span>
     </div>
 
     <label class="field">Account <input bind:value={name} /></label>

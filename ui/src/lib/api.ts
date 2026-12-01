@@ -52,6 +52,22 @@ export interface Account {
   has_secret: boolean;
 }
 
+export interface Group {
+  provider: Provider;
+  accounts: Account[];
+}
+
+/** The account list, ordered by the backend (pins first, then groups). */
+export interface AccountsView {
+  /** Echo back to the layout commands; the backend rejects a stale one. */
+  db_path: string;
+  can_reset_order: boolean;
+  pinned: Account[];
+  groups: Group[];
+}
+
+export type Section = { kind: "pinned" } | { kind: "groups" } | { kind: "group"; provider_id: number };
+
 export interface Code {
   id: number;
   code: string | null;
@@ -118,7 +134,10 @@ export const api = {
   setPassword: (current: string | null, next: string) =>
     invoke<void>("set_password", { current, new: next }),
   removePassword: (current: string) => invoke<void>("remove_password", { current }),
-  accounts: () => invoke<Account[]>("accounts"),
+  accounts: () => invoke<AccountsView>("accounts"),
+  setPinned: (dbPath: string, id: number, pinned: boolean) => invoke<void>("set_pinned", { dbPath, id, pinned }),
+  setOrder: (dbPath: string, section: Section, ids: number[]) => invoke<void>("set_order", { dbPath, section, ids }),
+  resetOrder: (dbPath: string) => invoke<void>("reset_order", { dbPath }),
   codes: () => invoke<Code[]>("codes"),
   hotpAdvance: (id: number) => invoke<number>("hotp_advance", { id }),
   addAccount: (account: {

@@ -72,8 +72,15 @@ impl Inner {
         }
     }
 
-    pub fn save_settings(&self) -> Result<()> {
-        self.settings.save(&self.settings_path)
+    /// Change settings atomically: apply `f` to a copy, write the copy to disk,
+    /// and only then replace the in-memory settings. A failed write leaves both
+    /// memory and disk unchanged (eng decision E7).
+    pub fn update_settings<T>(&mut self, f: impl FnOnce(&mut Settings) -> Result<T>) -> Result<T> {
+        let mut candidate = self.settings.clone();
+        let out = f(&mut candidate)?;
+        candidate.save(&self.settings_path)?;
+        self.settings = candidate;
+        Ok(out)
     }
 
     pub fn store(&self) -> Result<Arc<SecretStore>> {

@@ -1,6 +1,7 @@
 //! Tauri shell for altafino/authenticator. All logic lives in `authenticator-core`.
 
 mod commands;
+mod layout;
 mod qr;
 mod settings;
 mod state;
@@ -10,6 +11,15 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be the first plugin. One instance per user: two copies would each hold their
+        // own settings snapshot and overwrite each other's pins/order (eng decision E9).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.webview_windows().values().next() {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
@@ -27,6 +37,9 @@ pub fn run() {
             commands::set_password,
             commands::remove_password,
             commands::accounts,
+            commands::set_pinned,
+            commands::set_order,
+            commands::reset_order,
             commands::codes,
             commands::hotp_advance,
             commands::add_account,

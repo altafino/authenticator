@@ -1,8 +1,10 @@
 //! App settings (mirrors upstream gschema keys where they exist).
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::layout::DbLayout;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +23,11 @@ pub struct Settings {
     pub onboarded: bool,
     /// User acknowledged the two-writers HOTP warning for a shared DB.
     pub shared_db_warning_ack: bool,
+    /// Pins and manual order, per DB path. Never stored in the shared DB (schema is frozen).
+    /// Backend-owned: `save_settings` keeps the stored value and `app_info` never sends it
+    /// to the UI; only the layout commands change it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub layout: BTreeMap<String, DbLayout>,
 }
 
 impl Default for Settings {
@@ -33,6 +40,7 @@ impl Default for Settings {
             download_favicons: true,
             onboarded: false,
             shared_db_warning_ack: false,
+            layout: BTreeMap::new(),
         }
     }
 }
