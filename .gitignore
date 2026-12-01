@@ -7,3 +7,9 @@ src-tauri/gen/
 src-tauri/icons/android/
 src-tauri/icons/ios/
 ui/.impeccable/
+
+# makepkg output
+packaging/arch/src/
+packaging/arch/pkg/
+packaging/arch/altafino-authenticator/
+packaging/arch/*.pkg.tar.*

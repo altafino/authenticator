@@ -33,3 +33,14 @@ app first writes to it.
 
 ## License
 GPL-3.0-or-later. This is a derivative work of GNOME Authenticator; see `NOTICE`.
+
+## Install
+
+**Arch / Manjaro (native package)**: from `packaging/arch/`:
+```sh
+makepkg -si          # builds the v<pkgver> tag from GitHub (SSH) and installs it with pacman
+sudo pacman -R altafino-authenticator   # uninstall
+```
+
+**Other systems**: download the AppImage, `.deb`, `.rpm`, MSI, dmg or flatpak from the GitHub release
+(the release workflow builds them when a `v*` tag is pushed).

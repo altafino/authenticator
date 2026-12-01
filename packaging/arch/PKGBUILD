@@ -1,0 +1,49 @@
+# Maintainer: altafino
+# Builds altafino/authenticator from the tagged source (private repo: fetched over SSH with your key).
+pkgname=altafino-authenticator
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Two-factor codes (TOTP/HOTP/Steam), data-compatible with GNOME Authenticator"
+arch=('x86_64' 'aarch64')
+url="https://github.com/altafino/authenticator"
+license=('GPL-3.0-or-later')
+depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
+makedepends=('git' 'cargo' 'nodejs' 'pnpm')
+options=('!lto' '!debug')
+source=("$pkgname::git+ssh://git@github.com/altafino/authenticator.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+  pnpm --dir ui install --frozen-lockfile
+}
+
+build() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  pnpm --dir ui build
+  # Same as `cargo tauri build` minus bundling: release profile + embedded UI.
+  cargo build --frozen --release -p authenticator --features custom-protocol
+}
+
+check() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen --release -p authenticator-core
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 target/release/authenticator "$pkgdir/usr/bin/altafino-authenticator"
+  install -Dm644 packaging/flatpak/com.altafino.authenticator.desktop \
+    "$pkgdir/usr/share/applications/com.altafino.authenticator.desktop"
+  install -Dm644 packaging/flatpak/com.altafino.authenticator.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/com.altafino.authenticator.metainfo.xml"
+  install -Dm644 src-tauri/icons/32x32.png "$pkgdir/usr/share/icons/hicolor/32x32/apps/com.altafino.authenticator.png"
+  install -Dm644 src-tauri/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/com.altafino.authenticator.png"
+  install -Dm644 src-tauri/icons/128x128@2x.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/com.altafino.authenticator.png"
+  install -Dm644 assets/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/com.altafino.authenticator.svg"
+  install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}
