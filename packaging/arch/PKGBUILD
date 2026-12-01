@@ -1,7 +1,7 @@
 # Maintainer: altafino
 # Builds altafino/authenticator from the tagged source on GitHub.
 pkgname=altafino-authenticator
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Two-factor codes (TOTP/HOTP/Steam), data-compatible with GNOME Authenticator"
 arch=('x86_64' 'aarch64')
