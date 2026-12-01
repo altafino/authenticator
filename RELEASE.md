@@ -1,5 +1,16 @@
 # Release notes
 
+## v0.1.1 (2026-12-01)
+
+### Fixed
+- **Pin to Dash / dock (GNOME):** the Arch package and the Flatpak can now be pinned. Their desktop entry was missing
+  `StartupWMClass`, so GNOME could not match the window (`altafino-authenticator`) to the app entry
+  (`com.altafino.authenticator`) and showed it as an unknown window. The `.deb`, `.rpm` and AppImage were not affected.
+
+### Build
+- The release workflow pre-downloads Tauri's GStreamer asset plugin and checks its hash itself; Tauri's own download
+  of it failed its hash check on CI and blocked the Linux packages.
+
 ## v0.1.0 (2026-12-01)
 
 First release. A cross-platform (Linux, macOS, Windows) Tauri port of
