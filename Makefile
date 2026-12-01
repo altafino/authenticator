@@ -143,10 +143,13 @@ install: ## Install the CURRENT code as a pacman package (Arch/Manjaro)
 	@$(call need,makepkg,this target is for Arch/Manjaro — use make install-user elsewhere)
 	@[ -z "$$(git status --porcelain)" ] || $(call warn,"Uncommitted changes are NOT included (the package builds the last commit).")
 	@rev=$$(git rev-parse --short HEAD); \
-	$(call say,"Building package from commit $$rev…"); \
+	base=$$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD); \
+	n=$$(git rev-list --count $$(git describe --tags --abbrev=0 2>/dev/null)..HEAD 2>/dev/null || git rev-list --count HEAD); \
+	ver="$$base.r$$n.g$$rev"; \
+	$(call say,"Building package $$ver from commit $$rev…"); \
 	rm -rf $(LOCALPKG) && mkdir -p $(LOCALPKG); \
 	sed -e "s|^source=.*|source=(\"\$$pkgname::git+file://$(CURDIR)#commit=$$rev\")|" \
-	    -e "s|^pkgrel=.*|pkgrel=1.g$$rev|" packaging/arch/PKGBUILD > $(LOCALPKG)/PKGBUILD; \
+	    -e "s|^pkgver=.*|pkgver=$$ver|" -e "s|^pkgrel=.*|pkgrel=1|" packaging/arch/PKGBUILD > $(LOCALPKG)/PKGBUILD; \
 	cd $(LOCALPKG) && makepkg -f --noconfirm --nocheck >makepkg.log 2>&1 \
 	  || { tail -30 makepkg.log; $(call die,"Package build failed — full log: $(LOCALPKG)/makepkg.log"); }; \
 	pkg=$$(ls -t *.pkg.tar.zst | head -1); \
