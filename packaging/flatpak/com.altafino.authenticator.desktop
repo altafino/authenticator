@@ -8,3 +8,6 @@ Type=Application
 Categories=Utility;Security;
 Keywords=2FA;OTP;TOTP;HOTP;Steam;two-factor;
 StartupNotify=true
+# Must equal the window app_id (Wayland) / WM_CLASS (X11), which Tauri sets to the binary name;
+# without it GNOME cannot tie the window to this entry, so it cannot be pinned to the dash.
+StartupWMClass=altafino-authenticator
