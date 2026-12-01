@@ -1,5 +1,5 @@
 # Maintainer: altafino
-# Builds altafino/authenticator from the tagged source (private repo: fetched over SSH with your key).
+# Builds altafino/authenticator from the tagged source on GitHub.
 pkgname=altafino-authenticator
 pkgver=0.1.0
 pkgrel=1
@@ -10,7 +10,7 @@ license=('GPL-3.0-or-later')
 depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
 makedepends=('git' 'cargo' 'nodejs' 'pnpm')
 options=('!lto' '!debug')
-source=("$pkgname::git+ssh://git@github.com/altafino/authenticator.git#tag=v$pkgver")
+source=("$pkgname::git+https://github.com/altafino/authenticator.git#tag=v$pkgver")
 sha256sums=('SKIP')
 
 prepare() {

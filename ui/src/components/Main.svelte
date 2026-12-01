@@ -11,12 +11,13 @@
   import Preferences from "./Preferences.svelte";
   import Providers from "./Providers.svelte";
   import ImportExport from "./ImportExport.svelte";
+  import About from "./About.svelte";
 
   let view = $state<AccountsView | null>(null);
   let codes = $state<Record<number, Code>>({});
   let query = $state("");
   let now = $state(Date.now() / 1000);
-  let dialog = $state<null | "add" | "prefs" | "providers" | "backup">(null);
+  let dialog = $state<null | "add" | "prefs" | "providers" | "backup" | "about">(null);
   let details = $state<Account | null>(null);
   let menuOpen = $state(false);
   let searchEl = $state<HTMLInputElement>();
@@ -297,6 +298,7 @@
           <button role="menuitem" onclick={() => ((dialog = "providers"), (menuOpen = false))}>Providers</button>
           <button role="menuitem" onclick={() => ((dialog = "backup"), (menuOpen = false))}>Import / Export</button>
           <button role="menuitem" onclick={() => ((dialog = "prefs"), (menuOpen = false))}>Preferences</button>
+          <button role="menuitem" onclick={() => ((dialog = "about"), (menuOpen = false))}>About</button>
         </div>
       {/if}
     </div>
@@ -385,6 +387,7 @@
 {#if dialog === "prefs"}<Preferences onclose={closeAll} dbPath={view?.db_path ?? null} canResetOrder={view?.can_reset_order ?? false} />{/if}
 {#if dialog === "providers"}<Providers onclose={closeAll} />{/if}
 {#if dialog === "backup"}<ImportExport onclose={closeAll} />{/if}
+{#if dialog === "about"}<About onclose={closeAll} />{/if}
 {#if details}
   <AccountDetails
     account={details}

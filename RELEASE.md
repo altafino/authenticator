@@ -1,0 +1,51 @@
+# Release notes
+
+## v0.1.0 (2026-12-01)
+
+First release. A cross-platform (Linux, macOS, Windows) Tauri port of
+[GNOME Authenticator](https://gitlab.gnome.org/World/Authenticator) 4.6.2 that works on the same data.
+
+### Works with your GNOME Authenticator data
+- Reads and writes the same `authenticator.db`: same schema, never migrated, rows written the way upstream writes
+  them. It can point at the Flathub app's database.
+- Stores secrets with upstream's keyring layout (Secret Service / portal on Linux, Keychain on macOS, Credential
+  Manager on Windows).
+- On Linux with gnome-keyring it can **adopt** the GNOME flatpak's secrets directly, no export file needed.
+- The database is backed up once (`authenticator.db.bak-<timestamp>`) before the app first writes to it.
+
+### Codes and accounts
+- TOTP, HOTP and Steam codes with SHA1/256/512, grouped by provider, with a countdown ring that shows the seconds left.
+- Click a code to copy it; HOTP counters advance after a copy.
+- Search across accounts and providers.
+- Add accounts by hand, from an `otpauth://` link, a QR image, a screenshot (Linux), the camera, or a Google
+  Authenticator migration QR.
+- Account details: rename, move to another provider, set the counter, show the setup QR, delete.
+- Provider management and favicons (shares the GNOME app's favicon cache).
+
+### Pin and reorder
+- Pin accounts to a **Pinned** section at the top (pin button, Account Details, or Ctrl+D).
+- Drag pinned accounts, accounts inside a group, and whole groups into the order you want, or use Alt+↑/↓.
+- Order and pins are kept per database in this app's own settings; the shared database is never changed for this.
+- Preferences → **Reset order to alphabetical** (pins are kept).
+
+### Import and export
+- Imports every format upstream supports: Aegis (plain and encrypted), andOTP (plain and encrypted), Bitwarden,
+  FreeOTP, FreeOTP+ JSON, Google Authenticator, legacy Authenticator, RaivoOTP, Yandex, and `otpauth://` lists.
+- Duplicates are skipped by secret.
+- Exports Aegis (plain or encrypted), andOTP and `otpauth://` lists.
+
+### Privacy and app
+- Optional password lock, unlock on start, auto-lock when idle.
+- Light, dark or follow-system theme.
+- Opening the app a second time focuses the running window.
+- **About** dialog with release, author and repository.
+
+### Known limitations
+- If both apps generate codes for the same **HOTP** account, their counters drift. Keep one app as the primary for
+  counter-based accounts. Time-based accounts are fine in both.
+- Not yet ported: GNOME Shell search provider, custom provider image upload, metered-connection setting, window size
+  memory, translations (English only). See `docs/parity.md`.
+
+### Downloads
+AppImage, `.deb`, `.rpm` and Flatpak for Linux; `.dmg` (universal) for macOS; `.msi` for Windows. Arch/Manjaro users
+can build `packaging/arch/PKGBUILD`. The macOS and Windows builds are not code-signed.

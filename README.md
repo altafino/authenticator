@@ -48,7 +48,7 @@ GPL-3.0-or-later. This is a derivative work of GNOME Authenticator; see `NOTICE`
 
 **Arch / Manjaro (native package)**: from `packaging/arch/`:
 ```sh
-makepkg -si          # builds the v<pkgver> tag from GitHub (SSH) and installs it with pacman
+makepkg -si          # builds the v<pkgver> tag from GitHub and installs it with pacman
 sudo pacman -R altafino-authenticator   # uninstall
 ```
 
