@@ -286,6 +286,18 @@ def save_failure(app):
         os.chmod(SETTINGS_DIR, 0o700)
 
 
+def about(app):
+    print("about dialog")
+    app.click_text("☰")
+    app.click_text("About")
+    app.wait_text("Git repo")
+    t = app.text()
+    check("v0.1.0" in t and "altafino" in t and "github.com/altafino/authenticator" in t, "About shows release, author and repo")
+    app.shot("about")
+    app.click_text("✕")
+    time.sleep(0.3)
+
+
 def lock(app):
     print("lock hides codes")
     app.click_text("☰")
@@ -312,6 +324,7 @@ def main():
         save_failure(app)
         expected = app.sections()
         app.shot("before-restart")
+        about(app)
         lock(app)
     finally:
         app.close()
