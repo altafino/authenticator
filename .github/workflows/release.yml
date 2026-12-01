@@ -16,14 +16,14 @@ jobs:
             args: "--bundles appimage,deb,rpm"
           - os: windows-2022
             args: "--bundles msi"
-          - os: macos-14
+          - os: macos-latest
             args: "--target universal-apple-darwin --bundles dmg"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.os == 'macos-14' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
       - uses: pnpm/action-setup@v4
         with:
