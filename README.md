@@ -18,6 +18,16 @@ that is **data-compatible** with it:
 - `ui`: the Svelte 5 + Vite + TypeScript front end.
 - `packaging/flatpak`: the Flatpak manifest (`com.altafino.authenticator`).
 
+## Quick start
+Run `make` to see every command, grouped and explained. The common ones:
+```sh
+make doctor                  # check the tools you need
+make install                 # build the current code and install it as a pacman package (Arch/Manjaro)
+make dev-safe                # run with a throw-away secret store (never touches real data)
+make release VERSION=0.2.0   # bump, tag, push → GitHub builds all installers into a draft release
+make release-status          # what's built so far · make download · make publish
+```
+
 ## Develop
 ```sh
 pnpm --dir ui install
