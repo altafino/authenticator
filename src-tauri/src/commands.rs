@@ -1,0 +1,824 @@
+//! Tauri commands. Secrets stay in Rust except where the user explicitly asks
+//! to see one (account details QR/secret) or to fill the add form from a QR.
+
+use std::path::PathBuf;
+
+use authenticator_core::{
+    Algorithm, Method, OTP, OTPUri,
+    backup::{self, ExportFormat, ImportItem, ImportOutcome, ImportResult, RestorableItem},
+    db::{self, Db, ProviderPatch, ProviderRow},
+};
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::{
+    qr,
+    state::{AppState, CmdResult, err},
+};
+
+const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+
+// ---------------------------------------------------------------- app / db
+
+#[derive(Serialize)]
+pub struct AppInfo {
+    settings: crate::settings::Settings,
+    db_path: Option<PathBuf>,
+    db_error: Option<String>,
+    db_read_only: bool,
+    default_db_path: Option<PathBuf>,
+    default_db_exists: bool,
+    flatpak_db_path: Option<PathBuf>,
+    flatpak_db_exists: bool,
+    store_backend: Option<String>,
+    store_error: Option<String>,
+    has_password: bool,
+    locked: bool,
+    adopt_available: bool,
+    platform: &'static str,
+}
+
+#[tauri::command]
+pub fn app_info(state: State<'_, AppState>) -> CmdResult<AppInfo> {
+    let s = state.0.lock().unwrap();
+    let default = db::default_path();
+    let flatpak = if cfg!(target_os = "linux") { db::flatpak_path() } else { None };
+    Ok(AppInfo {
+        settings: s.settings.clone(),
+        db_path: s.db.as_ref().map(|d| d.path().to_path_buf()),
+        db_error: s.db_error.clone(),
+        db_read_only: s.db.as_ref().is_some_and(|d| d.is_read_only()),
+        default_db_exists: default.as_ref().is_some_and(|p| p.exists()),
+        default_db_path: default,
+        flatpak_db_exists: flatpak.as_ref().is_some_and(|p| p.exists()),
+        flatpak_db_path: flatpak,
+        store_backend: s.store.as_ref().map(|st| st.backend_name().to_string()),
+        store_error: s.store_error.clone(),
+        has_password: s.store.as_ref().is_some_and(|st| st.has_password().unwrap_or(false)),
+        locked: s.locked,
+        adopt_available: adopt_available(),
+        platform: std::env::consts::OS,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn adopt_available() -> bool {
+    authenticator_core::secrets::gnome_flatpak::available()
+}
+#[cfg(not(target_os = "linux"))]
+fn adopt_available() -> bool {
+    false
+}
+
+/// Select (and optionally create) the DB. Before the first write to an
+/// existing file we keep a timestamped backup next to it.
+#[tauri::command]
+pub fn choose_db(state: State<'_, AppState>, path: String, create: bool) -> CmdResult<()> {
+    let path = PathBuf::from(path);
+    if create && !path.exists() {
+        drop(Db::create(&path).map_err(err)?);
+    } else {
+        backup_once(&path).map_err(err)?;
+        // Validate before switching.
+        drop(Db::open(&path).map_err(err)?);
+    }
+    let mut s = state.0.lock().unwrap();
+    s.settings.db_path = Some(path);
+    s.save_settings().map_err(err)?;
+    s.open_db();
+    Ok(())
+}
+
+fn backup_once(path: &std::path::Path) -> anyhow::Result<()> {
+    let marker = path.with_extension("db.altafino-backup-done");
+    if path.exists() && !marker.exists() {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
+        std::fs::copy(path, path.with_extension(format!("db.bak-{ts}")))?;
+        std::fs::write(marker, ts.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn save_settings(state: State<'_, AppState>, settings: crate::settings::Settings) -> CmdResult<()> {
+    let mut s = state.0.lock().unwrap();
+    let db_path = s.settings.db_path.clone();
+    s.settings = settings;
+    s.settings.db_path = db_path; // only choose_db changes this
+    s.save_settings().map_err(err)
+}
+
+// ---------------------------------------------------------------- lock
+
+#[tauri::command]
+pub fn unlock(state: State<'_, AppState>, password: String) -> CmdResult<bool> {
+    let mut s = state.0.lock().unwrap();
+    let ok = s.store().map_err(err)?.is_current_password(&password).map_err(err)?;
+    if ok {
+        s.locked = false;
+    }
+    Ok(ok)
+}
+
+#[tauri::command]
+pub fn lock(state: State<'_, AppState>) -> CmdResult<()> {
+    let mut s = state.0.lock().unwrap();
+    if s.store.as_ref().is_some_and(|st| st.has_password().unwrap_or(false)) {
+        s.lock();
+    }
+    Ok(())
+}
+
+/// Set or change the password (upstream: current password required when one exists).
+#[tauri::command]
+pub fn set_password(state: State<'_, AppState>, current: Option<String>, new: String) -> CmdResult<()> {
+    let s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let store = s.store().map_err(err)?;
+    if store.has_password().map_err(err)?
+        && !store.is_current_password(current.as_deref().unwrap_or("")).map_err(err)?
+    {
+        return Err("The current password is wrong".into());
+    }
+    if new.is_empty() {
+        return Err("The new password is empty".into());
+    }
+    store.reset_password().map_err(err)?;
+    store.set_password(&new).map_err(err)
+}
+
+#[tauri::command]
+pub fn remove_password(state: State<'_, AppState>, current: String) -> CmdResult<()> {
+    let s = state.0.lock().unwrap();
+    let store = s.store().map_err(err)?;
+    if !store.is_current_password(&current).map_err(err)? {
+        return Err("The current password is wrong".into());
+    }
+    store.reset_password().map_err(err)
+}
+
+// ---------------------------------------------------------------- accounts
+
+#[derive(Serialize)]
+pub struct AccountView {
+    id: i64,
+    name: String,
+    counter: u32,
+    provider: ProviderRow,
+    has_secret: bool,
+}
+
+#[tauri::command]
+pub fn accounts(state: State<'_, AppState>) -> CmdResult<Vec<AccountView>> {
+    let mut s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let (accounts, providers) = {
+        let db = s.db().map_err(err)?;
+        (db.accounts().map_err(err)?, db.providers().map_err(err)?)
+    };
+    let secrets = s.secrets().map_err(err)?;
+    let mut out: Vec<AccountView> = accounts
+        .into_iter()
+        .filter_map(|a| {
+            let provider = providers.iter().find(|p| p.id == a.provider_id)?.clone();
+            Some(AccountView {
+                has_secret: secrets.contains_key(&a.token_id),
+                id: a.id,
+                name: a.name,
+                counter: a.counter,
+                provider,
+            })
+        })
+        .collect();
+    // upstream sorts providers by name, accounts by name within
+    out.sort_by(|a, b| {
+        a.provider
+            .name
+            .to_lowercase()
+            .cmp(&b.provider.name.to_lowercase())
+            .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
+
+#[derive(Serialize)]
+pub struct Code {
+    id: i64,
+    code: Option<String>,
+    /// TOTP/Steam: unix seconds at which this code expires.
+    valid_until: Option<u64>,
+    period: u32,
+    error: Option<String>,
+}
+
+fn code_for(secret: &str, p: &ProviderRow, counter: u32, now: u64) -> anyhow::Result<(String, Option<u64>)> {
+    Ok(match p.method {
+        Method::TOTP => {
+            let otp = OTP::from_str(secret, p.algorithm, p.digits)?;
+            let period = p.period.max(1);
+            let c = OTP::time_based_counter_at(now, period);
+            (otp.hotp_formatted(c)?, Some((c + 1) * period as u64))
+        }
+        Method::Steam => {
+            let otp = OTP::from_str_steam(secret)?;
+            let period = OTP::STEAM_DEFAULT_PERIOD;
+            let c = OTP::time_based_counter_at(now, period);
+            (otp.steam(Some(c))?, Some((c + 1) * period as u64))
+        }
+        Method::HOTP => {
+            let otp = OTP::from_str(secret, p.algorithm, p.digits)?;
+            (otp.hotp_formatted(counter as u64)?, None)
+        }
+    })
+}
+
+#[tauri::command]
+pub fn codes(state: State<'_, AppState>) -> CmdResult<Vec<Code>> {
+    let mut s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let (accounts, providers) = {
+        let db = s.db().map_err(err)?;
+        (db.accounts().map_err(err)?, db.providers().map_err(err)?)
+    };
+    let secrets = s.secrets().map_err(err)?;
+    let now = OTP::now();
+    Ok(accounts
+        .iter()
+        .filter_map(|a| {
+            let p = providers.iter().find(|p| p.id == a.provider_id)?;
+            let period = if p.method == Method::Steam { OTP::STEAM_DEFAULT_PERIOD } else { p.period };
+            Some(match secrets.get(&a.token_id) {
+                None => Code { id: a.id, code: None, valid_until: None, period, error: Some("secret missing".into()) },
+                Some(sec) => match code_for(sec, p, a.counter, now) {
+                    Ok((code, valid_until)) => Code { id: a.id, code: Some(code), valid_until, period, error: None },
+                    Err(e) => Code { id: a.id, code: None, valid_until: None, period, error: Some(err(e)) },
+                },
+            })
+        })
+        .collect())
+}
+
+/// Upstream copies the HOTP code, then increments the counter.
+#[tauri::command]
+pub fn hotp_advance(state: State<'_, AppState>, id: i64) -> CmdResult<u32> {
+    let s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    s.db().map_err(err)?.increment_counter(id).map_err(err)
+}
+
+#[derive(Deserialize)]
+pub struct NewAccount {
+    issuer: String,
+    name: String,
+    secret: String,
+    method: Method,
+    algorithm: Algorithm,
+    digits: Option<u32>,
+    period: Option<u32>,
+    counter: Option<u32>,
+    website: Option<String>,
+}
+
+/// Upstream add flow: provider via find_or_create (by name), validate base32,
+/// store secret, create account.
+#[tauri::command]
+pub fn add_account(state: State<'_, AppState>, account: NewAccount) -> CmdResult<i64> {
+    let mut s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let token = account.secret.trim().replace(' ', "");
+    let token = token.trim_end_matches('=').to_string();
+    if !OTP::is_valid(&token) {
+        return Err("Invalid Token: not a valid Base32 secret".into());
+    }
+    if account.issuer.trim().is_empty() {
+        return Err("Provider is required".into());
+    }
+    let store = s.store().map_err(err)?;
+    let id = {
+        let db = s.db().map_err(err)?;
+        let provider = db
+            .find_or_create_provider(
+                account.issuer.trim(),
+                account.period,
+                account.method,
+                account.website.filter(|w| !w.is_empty()),
+                account.algorithm,
+                account.digits,
+                account.counter,
+                None,
+                None,
+            )
+            .map_err(err)?;
+        let label = format!("{} - {}", provider.name, account.name);
+        let token_id = store.store_token(&label, &token).map_err(err)?;
+        match db.create_account(&account.name, &token_id, account.counter, &provider) {
+            Ok(a) => a.id,
+            Err(e) => {
+                let _ = store.remove_token(&token_id);
+                return Err(err(e));
+            }
+        }
+    };
+    s.invalidate();
+    Ok(id)
+}
+
+#[derive(Deserialize)]
+pub struct AccountEdit {
+    id: i64,
+    name: String,
+    /// Move to another provider (by name; created with defaults if new).
+    provider_name: String,
+    counter: Option<u32>,
+}
+
+/// Upstream details page: rename, move provider, set HOTP counter.
+#[tauri::command]
+pub fn update_account(state: State<'_, AppState>, edit: AccountEdit) -> CmdResult<()> {
+    let s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let db = s.db().map_err(err)?;
+    let current = db.account(edit.id).map_err(err)?.ok_or("account not found")?;
+    if edit.name.trim().is_empty() {
+        return Err("Name is required".into());
+    }
+    if edit.name != current.name {
+        db.rename_account(edit.id, edit.name.trim()).map_err(err)?;
+    }
+    let cur_provider = db.provider(current.provider_id).map_err(err)?.ok_or("provider not found")?;
+    if edit.provider_name.trim() != cur_provider.name {
+        let target = match db.find_provider_by_name(edit.provider_name.trim()).map_err(err)? {
+            Some(p) => p,
+            None => db
+                .create_provider(
+                    edit.provider_name.trim(),
+                    cur_provider.period,
+                    cur_provider.algorithm,
+                    None,
+                    cur_provider.method,
+                    cur_provider.digits,
+                    cur_provider.default_counter,
+                    None,
+                    None,
+                )
+                .map_err(err)?,
+        };
+        db.set_account_provider(edit.id, target.id).map_err(err)?;
+    }
+    if let Some(c) = edit.counter {
+        if c != current.counter {
+            db.set_counter(edit.id, c).map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_account(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+    let mut s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let store = s.store().map_err(err)?;
+    {
+        let db = s.db().map_err(err)?;
+        let a = db.account(id).map_err(err)?.ok_or("account not found")?;
+        // upstream removes the keyring item, then the row
+        if let Err(e) = store.remove_token(&a.token_id) {
+            eprintln!("failed to remove token: {e:#}");
+        }
+        db.delete_account(id).map_err(err)?;
+    }
+    s.invalidate();
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct AccountSecret {
+    secret: String,
+    uri: String,
+    qr_svg: String,
+}
+
+/// Details page: QR code + secret of one account (explicit user action).
+#[tauri::command]
+pub fn account_secret(state: State<'_, AppState>, id: i64) -> CmdResult<AccountSecret> {
+    let mut s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let (a, p) = {
+        let db = s.db().map_err(err)?;
+        let a = db.account(id).map_err(err)?.ok_or("account not found")?;
+        let p = db.provider(a.provider_id).map_err(err)?.ok_or("provider not found")?;
+        (a, p)
+    };
+    let secret = s
+        .secrets()
+        .map_err(err)?
+        .get(&a.token_id)
+        .ok_or("secret missing in the secret store")?
+        .to_string();
+    let uri: String = OTPUri::from_parts(p.method, a.name, secret.clone(), p.name, p.algorithm, p.digits, p.period, a.counter).into();
+    Ok(AccountSecret {
+        qr_svg: qr::to_svg(&uri).map_err(err)?,
+        secret,
+        uri,
+    })
+}
+
+// ---------------------------------------------------------------- providers
+
+#[tauri::command]
+pub fn providers(state: State<'_, AppState>) -> CmdResult<Vec<ProviderRow>> {
+    let s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    s.db().map_err(err)?.providers().map_err(err)
+}
+
+#[derive(Deserialize)]
+pub struct ProviderEdit {
+    id: Option<i64>,
+    name: String,
+    website: Option<String>,
+    help_url: Option<String>,
+    period: u32,
+    digits: u32,
+    default_counter: u32,
+    algorithm: Algorithm,
+    method: Method,
+}
+
+/// Upstream provider page save (create or update with is_backup_restore=false).
+#[tauri::command]
+pub fn save_provider(state: State<'_, AppState>, provider: ProviderEdit) -> CmdResult<ProviderRow> {
+    let s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let db = s.db().map_err(err)?;
+    if provider.name.trim().is_empty() {
+        return Err("Name is required".into());
+    }
+    for u in [&provider.website, &provider.help_url].into_iter().flatten() {
+        if !u.is_empty() && url::Url::parse(u).is_err() {
+            return Err(format!("Invalid URL: {u}"));
+        }
+    }
+    match provider.id {
+        Some(id) => {
+            let cur = db.provider(id).map_err(err)?.ok_or("provider not found")?;
+            db.update_provider(
+                id,
+                &ProviderPatch {
+                    name: provider.name.trim().into(),
+                    website: provider.website,
+                    help_url: provider.help_url,
+                    image_uri: cur.image_uri,
+                    period: provider.period,
+                    digits: provider.digits,
+                    default_counter: provider.default_counter,
+                    algorithm: provider.algorithm,
+                    method: provider.method,
+                    is_backup_restore: false,
+                },
+            )
+            .map_err(err)
+        }
+        None => db
+            .create_provider(
+                provider.name.trim(),
+                provider.period,
+                provider.algorithm,
+                provider.website,
+                provider.method,
+                provider.digits,
+                provider.default_counter,
+                provider.help_url,
+                None,
+            )
+            .map_err(err),
+    }
+}
+
+#[tauri::command]
+pub fn delete_provider(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+    let s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    s.db()
+        .map_err(err)?
+        .delete_provider(id)
+        .map_err(|_| "The provider has accounts assigned to it, please remove them first".to_string())
+}
+
+// ---------------------------------------------------------------- QR / URI
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Scanned {
+    /// A single otpauth:// account → prefill the add form.
+    Account {
+        issuer: String,
+        name: String,
+        secret: String,
+        method: Method,
+        algorithm: Algorithm,
+        digits: Option<u32>,
+        period: Option<u32>,
+        counter: Option<u32>,
+    },
+    /// A Google Authenticator export (otpauth-migration://) → import all.
+    Migration { count: usize, data: String },
+}
+
+fn interpret(text: &str) -> CmdResult<Scanned> {
+    let text = text.trim();
+    if text.starts_with("otpauth-migration://") {
+        let items = backup::parse("google", text.as_bytes(), None).map_err(err)?;
+        return Ok(Scanned::Migration { count: items.len(), data: text.to_string() });
+    }
+    let u: OTPUri = text.parse().map_err(err)?;
+    Ok(Scanned::Account {
+        issuer: u.issuer(),
+        name: u.account(),
+        secret: u.secret(),
+        method: u.method(),
+        algorithm: u.algorithm(),
+        digits: u.digits(),
+        period: u.period(),
+        counter: u.counter(),
+    })
+}
+
+fn first_valid(found: Vec<String>) -> CmdResult<Scanned> {
+    if found.is_empty() {
+        return Err("No QR code found".into());
+    }
+    let mut last = String::new();
+    for f in found {
+        match interpret(&f) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = e,
+        }
+    }
+    Err(format!("The QR code is not an OTP code: {last}"))
+}
+
+#[tauri::command]
+pub fn parse_uri(uri: String) -> CmdResult<Scanned> {
+    interpret(&uri)
+}
+
+#[tauri::command]
+pub fn scan_image_file(path: String) -> CmdResult<Scanned> {
+    let bytes = std::fs::read(path).map_err(err)?;
+    first_valid(qr::scan_image(&bytes).map_err(err)?)
+}
+
+/// Encoded image bytes (e.g. clipboard image as PNG), base64.
+#[tauri::command]
+pub fn scan_image_bytes(b64: String) -> CmdResult<Scanned> {
+    let bytes = B64.decode(b64).map_err(err)?;
+    first_valid(qr::scan_image(&bytes).map_err(err)?)
+}
+
+/// Raw RGBA frame from the clipboard plugin.
+#[tauri::command]
+pub fn scan_rgba(width: u32, height: u32, rgba: Vec<u8>) -> CmdResult<Scanned> {
+    let luma: Vec<u8> = rgba
+        .chunks_exact(4)
+        .map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8)
+        .collect();
+    first_valid(qr::scan_luma(width as usize, height as usize, &luma).map_err(err)?)
+}
+
+/// Grayscale camera frame from the webview; Ok(None) when nothing found yet.
+#[tauri::command]
+pub fn scan_frame(width: u32, height: u32, b64: String) -> CmdResult<Option<Scanned>> {
+    let luma = B64.decode(b64).map_err(err)?;
+    let found = qr::scan_luma(width as usize, height as usize, &luma).map_err(err)?;
+    if found.is_empty() {
+        return Ok(None);
+    }
+    first_valid(found).map(Some)
+}
+
+/// Upstream "scan from screenshot" via the xdg screenshot portal (Linux).
+#[tauri::command]
+pub async fn scan_screenshot() -> CmdResult<Scanned> {
+    #[cfg(target_os = "linux")]
+    {
+        use ashpd::desktop::screenshot::Screenshot;
+        let response = Screenshot::request()
+            .interactive(true)
+            .modal(true)
+            .send()
+            .await
+            .map_err(err)?
+            .response()
+            .map_err(err)?;
+        let path = url::Url::parse(response.uri().as_str())
+            .map_err(err)?
+            .to_file_path()
+            .map_err(|_| "screenshot is not a local file".to_string())?;
+        let bytes = std::fs::read(&path).map_err(err)?;
+        let _ = std::fs::remove_file(&path);
+        first_valid(qr::scan_image(&bytes).map_err(err)?)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("Screenshots are only supported on Linux; copy the QR image to the clipboard and use \"Paste image\" instead".into())
+    }
+}
+
+// ---------------------------------------------------------------- backup
+
+#[tauri::command]
+pub fn restore_formats() -> Vec<backup::FormatInfo> {
+    backup::restore_formats()
+}
+
+#[derive(Serialize)]
+pub struct ImportSummary {
+    format: String,
+    results: Vec<ImportResult>,
+    adopted: usize,
+    created: usize,
+    skipped: usize,
+    failed: usize,
+}
+
+fn summarize(format: String, results: Vec<ImportResult>) -> ImportSummary {
+    let n = |o| results.iter().filter(|r| r.outcome == o).count();
+    ImportSummary {
+        adopted: n(ImportOutcome::Adopted),
+        created: n(ImportOutcome::Created),
+        skipped: n(ImportOutcome::Skipped),
+        failed: n(ImportOutcome::Failed),
+        format,
+        results,
+    }
+}
+
+fn run_import(state: &State<'_, AppState>, format: String, items: Vec<ImportItem>) -> CmdResult<ImportSummary> {
+    let mut s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let store = s.store().map_err(err)?;
+    let results = backup::import(s.db().map_err(err)?, &store, &items).map_err(err)?;
+    s.invalidate();
+    Ok(summarize(format, results))
+}
+
+/// Import a backup file. `format` = a restore format id, or None to auto-detect.
+#[tauri::command]
+pub async fn import_file(
+    state: State<'_, AppState>,
+    path: String,
+    format: Option<String>,
+    password: Option<String>,
+) -> CmdResult<ImportSummary> {
+    let data = std::fs::read(&path).map_err(err)?;
+    let key = password.as_deref().filter(|p| !p.is_empty());
+    let (fmt, items) = match format {
+        Some(f) => {
+            let items = backup::parse(&f, &data, key).map_err(err)?;
+            (f, items)
+        }
+        None => backup::parse_auto(&data, key).map_err(err)?,
+    };
+    run_import(&state, fmt, items)
+}
+
+/// Import from pasted text: otpauth:// lines or an otpauth-migration:// URI.
+#[tauri::command]
+pub fn import_text(state: State<'_, AppState>, text: String) -> CmdResult<ImportSummary> {
+    let (fmt, items) = if text.trim_start().starts_with("otpauth-migration://") {
+        ("google".to_string(), backup::parse("google", text.trim().as_bytes(), None).map_err(err)?)
+    } else {
+        ("authenticator".to_string(), backup::parse("authenticator", text.as_bytes(), None).map_err(err)?)
+    };
+    run_import(&state, fmt, items)
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub fn adopt_flatpak(
+    state: State<'_, AppState>,
+    adopt_password: bool,
+) -> CmdResult<authenticator_core::secrets::gnome_flatpak::AdoptReport> {
+    let mut s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let store = s.store().map_err(err)?;
+    let report = authenticator_core::secrets::gnome_flatpak::adopt(s.db().map_err(err)?, &store, adopt_password)
+        .map_err(err)?;
+    s.invalidate();
+    Ok(report)
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+pub fn adopt_flatpak(_adopt_password: bool) -> CmdResult<()> {
+    Err("only available on Linux".into())
+}
+
+#[derive(Serialize)]
+pub struct ExportSummary {
+    exported: usize,
+    missing: Vec<String>,
+}
+
+#[tauri::command]
+pub fn export_file(
+    state: State<'_, AppState>,
+    path: String,
+    format: ExportFormat,
+    password: Option<String>,
+) -> CmdResult<ExportSummary> {
+    let s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let store = s.store().map_err(err)?;
+    let (entries, missing) = backup::export_entries(s.db().map_err(err)?, &store).map_err(err)?;
+    let key = password.as_deref().filter(|p| !p.is_empty());
+    let data = backup::export(format, &entries, key).map_err(err)?;
+    write_private(&path, &data).map_err(err)?;
+    Ok(ExportSummary { exported: entries.len(), missing })
+}
+
+fn write_private(path: &str, data: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        f.write_all(data)
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, data)
+}
+
+// ---------------------------------------------------------------- favicons
+
+fn icon_dirs() -> Vec<PathBuf> {
+    let mut d = Vec::new();
+    d.extend(authenticator_favicon::default_cache_dir());
+    #[cfg(target_os = "linux")]
+    d.extend(authenticator_favicon::flatpak_cache_dir());
+    d
+}
+
+fn data_url(path: &std::path::Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let mime = if bytes.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if bytes.windows(4).take(512).any(|w| w == b"<svg") {
+        "image/svg+xml"
+    } else {
+        "image/png"
+    };
+    Some(format!("data:{mime};base64,{}", B64.encode(bytes)))
+}
+
+/// Icon for a provider as a data URL, using upstream's cache (ours, then the
+/// GNOME flatpak's). If missing and downloads are enabled, fetch it and record
+/// the result in `image_uri` exactly like upstream (cache name or "invalid").
+#[tauri::command]
+pub async fn provider_icon(state: State<'_, AppState>, id: i64, size: u32) -> CmdResult<Option<String>> {
+    let size = if size >= 96 { 96 } else { 32 };
+    let (provider, download) = {
+        let s = state.0.lock().unwrap();
+        s.unlocked().map_err(err)?;
+        let p = s.db().map_err(err)?.provider(id).map_err(err)?.ok_or("provider not found")?;
+        (p, s.settings.download_favicons && !s.db().map(|d| d.is_read_only()).unwrap_or(true))
+    };
+    let dirs = icon_dirs();
+    if let Some(uri) = provider.image_uri.as_deref() {
+        if uri == authenticator_favicon::INVALID_IMAGE_URI {
+            return Ok(None);
+        }
+        if let Some(path) = authenticator_favicon::cached_icon(uri, size, &dirs) {
+            return Ok(data_url(&path));
+        }
+    }
+    let Some(website) = provider.website.clone().filter(|w| !w.is_empty()) else {
+        return Ok(None);
+    };
+    if !download {
+        return Ok(None);
+    }
+    let Some(cache_dir) = authenticator_favicon::default_cache_dir() else {
+        return Ok(None);
+    };
+    std::fs::create_dir_all(&cache_dir).map_err(err)?;
+    let image_uri = match authenticator_favicon::fetch_and_cache(&website, provider.id, &provider.name, &cache_dir).await {
+        Ok(name) => name,
+        Err(_) => authenticator_favicon::INVALID_IMAGE_URI.to_string(),
+    };
+    {
+        let s = state.0.lock().unwrap();
+        if let Ok(db) = s.db() {
+            let _ = db.set_provider_image_uri(provider.id, Some(&image_uri));
+        }
+    }
+    Ok(authenticator_favicon::cached_icon(&image_uri, size, &dirs).and_then(|p| data_url(&p)))
+}

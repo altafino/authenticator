@@ -4,3 +4,6 @@ ui/dist/
 *.db
 *.keyring
 src-tauri/gen/
+src-tauri/icons/android/
+src-tauri/icons/ios/
+ui/.impeccable/

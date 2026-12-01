@@ -1,0 +1,37 @@
+[package]
+name = "authenticator"
+description = "Two-factor codes, data-compatible with GNOME Authenticator"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "authenticator_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+authenticator-core = { path = "../crates/core" }
+authenticator-favicon = { path = "../crates/favicon" }
+anyhow = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg", "image"] }
+rqrr = { version = "0.10", default-features = false, features = ["img"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+url = "2.5"
+zeroize = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["tokio", "screenshot"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

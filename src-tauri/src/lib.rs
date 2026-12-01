@@ -1,0 +1,54 @@
+//! Tauri shell for altafino/authenticator. All logic lives in `authenticator-core`.
+
+mod commands;
+mod qr;
+mod settings;
+mod state;
+
+use tauri::Manager;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let config_dir = app.path().app_config_dir()?;
+            app.manage(state::AppState::new(&config_dir));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::choose_db,
+            commands::save_settings,
+            commands::unlock,
+            commands::lock,
+            commands::set_password,
+            commands::remove_password,
+            commands::accounts,
+            commands::codes,
+            commands::hotp_advance,
+            commands::add_account,
+            commands::update_account,
+            commands::delete_account,
+            commands::account_secret,
+            commands::providers,
+            commands::save_provider,
+            commands::delete_provider,
+            commands::parse_uri,
+            commands::scan_image_file,
+            commands::scan_image_bytes,
+            commands::scan_rgba,
+            commands::scan_frame,
+            commands::scan_screenshot,
+            commands::restore_formats,
+            commands::import_file,
+            commands::import_text,
+            commands::adopt_flatpak,
+            commands::export_file,
+            commands::provider_icon,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

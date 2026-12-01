@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.altafino.authenticator</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Authenticator (altafino)</name>
+  <summary>Generate two-factor codes</summary>
+  <description>
+    <p>Time-based, counter-based and Steam two-factor codes. A cross-platform port of GNOME Authenticator that can share its database and imports its backups.</p>
+  </description>
+  <launchable type="desktop-id">com.altafino.authenticator.desktop</launchable>
+  <url type="homepage">https://github.com/altafino/authenticator</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-01"/>
+  </releases>
+</component>

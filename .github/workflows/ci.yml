@@ -1,0 +1,49 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Linux system deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+            gnome-keyring dbus-x11 libsecret-tools
+      - name: UI build + typecheck
+        run: |
+          pnpm --dir ui install --frozen-lockfile
+          pnpm --dir ui check
+          pnpm --dir ui build
+      - name: Unit + integration tests
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then cargo test --workspace; else cargo test --workspace --exclude spike; fi
+      - name: Secret store round trip (Linux, gnome-keyring)
+        if: runner.os == 'Linux'
+        run: |
+          dbus-run-session -- sh -c '
+            printf ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            cargo test -p authenticator-core --test platform_store -- --ignored --nocapture'
+      - name: Secret store round trip (macOS Keychain / Windows Credential Manager)
+        if: runner.os != 'Linux'
+        run: cargo test -p authenticator-core --test platform_store -- --ignored --nocapture

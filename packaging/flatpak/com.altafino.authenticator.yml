@@ -1,0 +1,34 @@
+# Flatpak for altafino/authenticator. Wraps the .deb built by the release workflow
+# (it is copied next to this file as authenticator.deb before flatpak-builder runs).
+id: com.altafino.authenticator
+runtime: org.gnome.Platform
+runtime-version: "48"
+sdk: org.gnome.Sdk
+command: altafino-authenticator
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # favicons
+  - --share=network
+  # Opt-in "use GNOME Authenticator's database" preset (shared DB, read/write)
+  - --filesystem=~/.var/app/com.belmoussaoui.Authenticator/data/authenticator:create
+  # Secrets go through the Secret portal + oo7 file keyring (no Secret Service access needed).
+modules:
+  - name: authenticator
+    buildsystem: simple
+    build-commands:
+      - ar -x authenticator.deb
+      - tar -xf data.tar.gz
+      - install -Dm755 usr/bin/altafino-authenticator /app/bin/altafino-authenticator
+      - install -Dm644 com.altafino.authenticator.desktop /app/share/applications/com.altafino.authenticator.desktop
+      - install -Dm644 com.altafino.authenticator.metainfo.xml /app/share/metainfo/com.altafino.authenticator.metainfo.xml
+      - for s in 32x32 128x128 256x256@2; do f=usr/share/icons/hicolor/$s/apps/altafino-authenticator.png; [ -f "$f" ] && install -Dm644 "$f" /app/share/icons/hicolor/${s%@2}/apps/com.altafino.authenticator.png || true; done
+    sources:
+      - type: file
+        path: authenticator.deb
+      - type: file
+        path: com.altafino.authenticator.desktop
+      - type: file
+        path: com.altafino.authenticator.metainfo.xml

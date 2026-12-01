@@ -1,0 +1,28 @@
+[package]
+name = "authenticator-favicon"
+description = "Favicon scraper and on-disk cache, ported from GNOME Authenticator's favicon-scrapper"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+# tests/ only contains HTML fixtures, there are no integration test targets.
+autotests = false
+
+[lib]
+name = "authenticator_favicon"
+
+[dependencies]
+anyhow = "1"
+data-encoding = "2.10"
+dirs = "6"
+image = { version = "0.25", default-features = false, features = ["ico", "png"] }
+percent-encoding = "2.3"
+quick-xml = "0.39"
+# rustls (aws-lc-rs + platform verifier) instead of native-tls: no system OpenSSL needed.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "charset", "http2", "system-proxy"] }
+svg_metadata = "0.6"
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "fs", "io-util", "macros", "sync"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+url = "2.5"
+
+[dev-dependencies]
+tempfile = "3"

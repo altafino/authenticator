@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Authenticator (altafino)
+Comment=Generate two-factor codes
+Exec=altafino-authenticator
+Icon=com.altafino.authenticator
+Terminal=false
+Type=Application
+Categories=Utility;Security;
+Keywords=2FA;OTP;TOTP;HOTP;Steam;two-factor;
+StartupNotify=true

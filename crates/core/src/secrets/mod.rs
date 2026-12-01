@@ -17,6 +17,8 @@ use rand::Rng;
 
 pub mod memory;
 #[cfg(target_os = "linux")]
+pub mod gnome_flatpak;
+#[cfg(target_os = "linux")]
 pub mod oo7_backend;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod os_keyring;
@@ -75,6 +77,10 @@ impl SecretStore {
     /// Platform default: oo7 on Linux (Secret Service on the host, portal +
     /// file keyring inside a flatpak), OS keychain on macOS/Windows.
     pub fn platform_default() -> Result<Self> {
+        // Test/automation only: never touch the real OS secret store.
+        if std::env::var("AUTHENTICATOR_SECRET_BACKEND").as_deref() == Ok("memory") {
+            return Ok(Self::new(Box::new(memory::MemoryBackend::default()), GNOME_APP_ID));
+        }
         #[cfg(target_os = "linux")]
         let backend: Box<dyn Backend> = Box::new(oo7_backend::Oo7Backend::new()?);
         #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -82,6 +88,13 @@ impl SecretStore {
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         let backend: Box<dyn Backend> = anyhow::bail!("no secret store on this platform");
         Ok(Self::new(backend, GNOME_APP_ID))
+    }
+
+    /// Platform backend with a custom `application` attribute (CI round-trip tests).
+    pub fn platform_with_application(application: &str) -> Result<Self> {
+        let mut s = Self::platform_default()?;
+        s.application = application.to_owned();
+        Ok(s)
     }
 
     pub fn backend_name(&self) -> &'static str {
@@ -160,6 +173,18 @@ impl SecretStore {
 
     pub fn set_password(&self, password: &str) -> Result<()> {
         let encoded = encode_argon2(password)?;
+        self.backend.put(
+            "Authenticator password",
+            &self.attrs(&[("type", "password")]),
+            encoded.as_bytes(),
+        )
+    }
+
+    /// Store an already-hashed (argon2 PHC) password, e.g. adopted from GNOME Authenticator.
+    pub fn put_raw_password_hash(&self, encoded: &str) -> Result<()> {
+        if !encoded.starts_with("$argon2") {
+            anyhow::bail!("not an argon2 PHC string");
+        }
         self.backend.put(
             "Authenticator password",
             &self.attrs(&[("type", "password")]),

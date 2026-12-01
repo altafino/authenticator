@@ -1,0 +1,156 @@
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { ask } from "@tauri-apps/plugin-dialog";
+  import { api, type Account, type Code, type Provider } from "../lib/api";
+  import { toast, toastError } from "../lib/stores.svelte";
+  import Modal from "./Modal.svelte";
+  import ProviderIcon from "./ProviderIcon.svelte";
+
+  let { account, code, now, onclose }: { account: Account; code: Code | undefined; now: number; onclose: () => void } = $props();
+
+  let name = $state(untrack(() => account.name));
+  let providerName = $state(untrack(() => account.provider.name));
+  let counter = $state(untrack(() => account.counter));
+  let providers = $state<Provider[]>([]);
+  let secret = $state<{ secret: string; uri: string; qr_svg: string } | null>(null);
+  let busy = $state(false);
+
+  onMount(async () => {
+    providers = await api.providers().catch(() => []);
+  });
+
+  const qrUrl = $derived(secret ? "data:image/svg+xml;base64," + btoa(secret.qr_svg) : null);
+
+  async function reveal() {
+    try {
+      secret = await api.accountSecret(account.id);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function save() {
+    busy = true;
+    try {
+      await api.updateAccount({
+        id: account.id,
+        name,
+        provider_name: providerName,
+        counter: account.provider.method === "hotp" ? counter : null,
+      });
+      toast("Saved");
+      onclose();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function remove() {
+    const ok = await ask(`Delete “${account.name}” (${account.provider.name})? This cannot be undone. The secret is removed from this app's secret store.`, {
+      title: "Delete account",
+      kind: "warning",
+      okLabel: "Delete",
+    });
+    if (!ok) return;
+    try {
+      await api.deleteAccount(account.id);
+      toast("Account deleted");
+      onclose();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+</script>
+
+<Modal title="Account details" {onclose}>
+  <div class="stack">
+    <div class="row head">
+      <ProviderIcon provider={account.provider} size={96} />
+      <div class="grow">
+        <div class="code mono">{code?.code ?? "—"}</div>
+        {#if code?.valid_until}<div class="small muted">{Math.ceil(code.valid_until - now)} s left</div>{/if}
+        {#if !account.has_secret}<div class="small danger-text">Secret missing — import it from a backup</div>{/if}
+      </div>
+    </div>
+
+    <label class="field">Account <input bind:value={name} /></label>
+    <label class="field">
+      Provider
+      <input list="det-providers" bind:value={providerName} />
+      <datalist id="det-providers">{#each providers as p (p.id)}<option value={p.name}></option>{/each}</datalist>
+    </label>
+    {#if account.provider.method === "hotp"}
+      <label class="field">Counter <input type="number" min="0" bind:value={counter} /></label>
+    {/if}
+    <p class="small muted">
+      {account.provider.method === "hotp" ? "Counter-based" : account.provider.method === "steam" ? "Steam" : "Time-based"}
+      · {account.provider.algorithm.toUpperCase()} · {account.provider.digits} digits
+      {#if account.provider.method !== "hotp"}· {account.provider.period} s{/if}
+    </p>
+    {#if account.provider.website || account.provider.help_url}
+      <div class="row">
+        {#if account.provider.website}<button onclick={() => openUrl(account.provider.website!)}>Website</button>{/if}
+        {#if account.provider.help_url}<button onclick={() => openUrl(account.provider.help_url!)}>How to set up</button>{/if}
+      </div>
+    {/if}
+
+    {#if account.has_secret}
+      {#if secret && qrUrl}
+        <div class="qr stack">
+          <img src={qrUrl} alt="QR code for this account" width="220" height="220" />
+          <code class="mono small secret">{secret.secret}</code>
+          <div class="row">
+            <button onclick={() => writeText(secret!.secret).then(() => toast("Secret copied"))}>Copy secret</button>
+            <button onclick={() => writeText(secret!.uri).then(() => toast("Link copied"))}>Copy otpauth link</button>
+            <button onclick={() => (secret = null)}>Hide</button>
+          </div>
+        </div>
+      {:else}
+        <button onclick={reveal}>Show QR code and secret</button>
+      {/if}
+    {/if}
+  </div>
+  {#snippet footer()}
+    <button class="danger" onclick={remove}>Delete</button>
+    <span class="grow"></span>
+    <button onclick={onclose}>Cancel</button>
+    <button class="primary" disabled={busy || !name.trim() || !providerName.trim()} onclick={save}>Save</button>
+  {/snippet}
+</Modal>
+
+<style>
+  .head {
+    gap: 14px;
+  }
+  .code {
+    font-size: 30px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .danger-text {
+    color: var(--danger);
+  }
+  .qr {
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+  }
+  .qr img {
+    background: #fff;
+    border-radius: 8px;
+  }
+  .secret {
+    overflow-wrap: anywhere;
+    text-align: center;
+    user-select: all;
+  }
+  p {
+    margin: 0;
+  }
+</style>
