@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::{
-    qr,
+    layout, qr,
     state::{AppState, CmdResult, err},
 };
 
@@ -44,8 +44,11 @@ pub fn app_info(state: State<'_, AppState>) -> CmdResult<AppInfo> {
     let s = state.0.lock().unwrap();
     let default = db::default_path();
     let flatpak = if cfg!(target_os = "linux") { db::flatpak_path() } else { None };
+    // E10: the layout (pins, order, DB paths) is never sent before unlock or to Preferences.
+    let mut settings = s.settings.clone();
+    settings.layout.clear();
     Ok(AppInfo {
-        settings: s.settings.clone(),
+        settings,
         db_path: s.db.as_ref().map(|d| d.path().to_path_buf()),
         db_error: s.db_error.clone(),
         db_read_only: s.db.as_ref().is_some_and(|d| d.is_read_only()),
@@ -84,8 +87,11 @@ pub fn choose_db(state: State<'_, AppState>, path: String, create: bool) -> CmdR
         drop(Db::open(&path).map_err(err)?);
     }
     let mut s = state.0.lock().unwrap();
-    s.settings.db_path = Some(path);
-    s.save_settings().map_err(err)?;
+    s.update_settings(|st| {
+        st.db_path = Some(path);
+        Ok(())
+    })
+    .map_err(err)?;
     s.open_db();
     Ok(())
 }
@@ -105,10 +111,19 @@ fn backup_once(path: &std::path::Path) -> anyhow::Result<()> {
 #[tauri::command]
 pub fn save_settings(state: State<'_, AppState>, settings: crate::settings::Settings) -> CmdResult<()> {
     let mut s = state.0.lock().unwrap();
-    let db_path = s.settings.db_path.clone();
-    s.settings = settings;
-    s.settings.db_path = db_path; // only choose_db changes this
-    s.save_settings().map_err(err)
+    save_settings_inner(&mut s, settings).map_err(err)
+}
+
+/// The UI sends a whole Settings copy taken from `app_info`; keep the fields it
+/// doesn't own: `db_path` (choose_db) and `layout` (layout commands, E3).
+fn save_settings_inner(s: &mut crate::state::Inner, settings: crate::settings::Settings) -> anyhow::Result<()> {
+    s.update_settings(|st| {
+        let mut next = settings;
+        next.db_path = st.db_path.take();
+        next.layout = std::mem::take(&mut st.layout);
+        *st = next;
+        Ok(())
+    })
 }
 
 // ---------------------------------------------------------------- lock
@@ -162,7 +177,7 @@ pub fn remove_password(state: State<'_, AppState>, current: String) -> CmdResult
 
 // ---------------------------------------------------------------- accounts
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct AccountView {
     id: i64,
     name: String,
@@ -171,37 +186,141 @@ pub struct AccountView {
     has_secret: bool,
 }
 
+#[derive(Serialize)]
+pub struct GroupView {
+    provider: ProviderRow,
+    accounts: Vec<AccountView>,
+}
+
+/// The account list, already ordered by the backend (eng decision E4).
+#[derive(Serialize)]
+pub struct AccountsView {
+    /// Echoed back by the layout commands so a stale screen can't touch another DB (E8).
+    db_path: String,
+    /// Preferences enables "Reset order" from this (E10).
+    can_reset_order: bool,
+    pinned: Vec<AccountView>,
+    groups: Vec<GroupView>,
+}
+
+fn layout_key(s: &crate::state::Inner) -> anyhow::Result<String> {
+    Ok(s.db()?.path().to_string_lossy().into_owned())
+}
+
+fn layout_items(s: &crate::state::Inner) -> anyhow::Result<Vec<layout::Item>> {
+    let db = s.db()?;
+    let providers = db.providers()?;
+    Ok(db
+        .accounts()?
+        .into_iter()
+        .filter_map(|a| {
+            let p = providers.iter().find(|p| p.id == a.provider_id)?;
+            Some(layout::Item { id: a.id, name: a.name, provider_id: p.id, provider_name: p.name.clone() })
+        })
+        .collect())
+}
+
 #[tauri::command]
-pub fn accounts(state: State<'_, AppState>) -> CmdResult<Vec<AccountView>> {
+pub fn accounts(state: State<'_, AppState>) -> CmdResult<AccountsView> {
     let mut s = state.0.lock().unwrap();
     s.unlocked().map_err(err)?;
+    let key = layout_key(&s).map_err(err)?;
     let (accounts, providers) = {
         let db = s.db().map_err(err)?;
         (db.accounts().map_err(err)?, db.providers().map_err(err)?)
     };
+    let layout = s.settings.layout.get(&key).cloned().unwrap_or_default();
     let secrets = s.secrets().map_err(err)?;
-    let mut out: Vec<AccountView> = accounts
-        .into_iter()
-        .filter_map(|a| {
-            let provider = providers.iter().find(|p| p.id == a.provider_id)?.clone();
-            Some(AccountView {
+    let mut items = Vec::new();
+    let mut views = std::collections::HashMap::new();
+    for a in accounts {
+        let Some(provider) = providers.iter().find(|p| p.id == a.provider_id) else {
+            continue;
+        };
+        items.push(layout::Item {
+            id: a.id,
+            name: a.name.clone(),
+            provider_id: provider.id,
+            provider_name: provider.name.clone(),
+        });
+        views.insert(
+            a.id,
+            AccountView {
                 has_secret: secrets.contains_key(&a.token_id),
                 id: a.id,
                 name: a.name,
                 counter: a.counter,
-                provider,
+                provider: provider.clone(),
+            },
+        );
+    }
+    let sections = layout::build_sections(&layout, &items);
+    let pick = |ids: &[i64]| ids.iter().filter_map(|id| views.get(id).cloned()).collect::<Vec<_>>();
+    Ok(AccountsView {
+        db_path: key,
+        can_reset_order: layout.has_custom_order(),
+        pinned: pick(&sections.pinned),
+        groups: sections
+            .groups
+            .iter()
+            .filter_map(|(pid, ids)| {
+                Some(GroupView { provider: providers.iter().find(|p| p.id == *pid)?.clone(), accounts: pick(ids) })
             })
-        })
-        .collect();
-    // upstream sorts providers by name, accounts by name within
-    out.sort_by(|a, b| {
-        a.provider
-            .name
-            .to_lowercase()
-            .cmp(&b.provider.name.to_lowercase())
-            .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    Ok(out)
+            .collect(),
+    })
+}
+
+/// Apply a layout change for the DB the UI rendered. Rejects a stale `db_path`
+/// (E8), requires unlock, and writes candidate-then-swap (E7).
+fn change_layout(
+    state: &State<'_, AppState>,
+    db_path: &str,
+    f: impl FnOnce(&mut layout::DbLayout, &[layout::Item]) -> Result<(), String>,
+) -> CmdResult<()> {
+    let mut s = state.0.lock().unwrap();
+    change_layout_inner(&mut s, db_path, f)
+}
+
+fn change_layout_inner(
+    s: &mut crate::state::Inner,
+    db_path: &str,
+    f: impl FnOnce(&mut layout::DbLayout, &[layout::Item]) -> Result<(), String>,
+) -> CmdResult<()> {
+    s.unlocked().map_err(err)?;
+    let key = layout_key(s).map_err(err)?;
+    if key != db_path {
+        return Err("The database changed. Reload the list.".into());
+    }
+    let items = layout_items(s).map_err(err)?;
+    s.update_settings(|st| {
+        let mut l = st.layout.get(&key).cloned().unwrap_or_default();
+        f(&mut l, &items).map_err(anyhow::Error::msg)?;
+        if l.is_empty() {
+            st.layout.remove(&key);
+        } else {
+            st.layout.insert(key.clone(), l);
+        }
+        Ok(())
+    })
+    .map_err(err)
+}
+
+#[tauri::command]
+pub fn set_pinned(state: State<'_, AppState>, db_path: String, id: i64, pinned: bool) -> CmdResult<()> {
+    change_layout(&state, &db_path, |l, items| layout::set_pinned(l, items, id, pinned))
+}
+
+#[tauri::command]
+pub fn set_order(state: State<'_, AppState>, db_path: String, section: layout::Section, ids: Vec<i64>) -> CmdResult<()> {
+    change_layout(&state, &db_path, |l, items| layout::set_order(l, items, section, &ids))
+}
+
+#[tauri::command]
+pub fn reset_order(state: State<'_, AppState>, db_path: String) -> CmdResult<()> {
+    change_layout(&state, &db_path, |l, items| {
+        layout::reset_order(l, items);
+        Ok(())
+    })
 }
 
 #[derive(Serialize)]
@@ -821,4 +940,138 @@ pub async fn provider_icon(state: State<'_, AppState>, id: i64, size: u32) -> Cm
         }
     }
     Ok(authenticator_favicon::cached_icon(&image_uri, size, &dirs).and_then(|p| data_url(&p)))
+}
+
+#[cfg(test)]
+mod layout_command_tests {
+    use super::*;
+    use crate::{settings::Settings, state::Inner};
+    use authenticator_core::Algorithm;
+
+    /// A fresh DB with Google(a, b) and Hetzner(srv); settings file in `dir`.
+    fn inner(dir: &std::path::Path) -> Inner {
+        let db_path = dir.join("authenticator.db");
+        let db = Db::create(&db_path).unwrap();
+        let google = db
+            .create_provider("Google", 30, Algorithm::SHA1, None, Method::TOTP, 6, 1, None, None)
+            .unwrap();
+        let hetzner = db
+            .create_provider("Hetzner", 30, Algorithm::SHA1, None, Method::TOTP, 6, 1, None, None)
+            .unwrap();
+        db.create_account("a", "t1", None, &google).unwrap();
+        db.create_account("b", "t2", None, &google).unwrap();
+        db.create_account("srv", "t3", None, &hetzner).unwrap();
+        let settings = Settings { db_path: Some(db_path), ..Settings::default() };
+        Inner {
+            settings,
+            settings_path: dir.join("settings.json"),
+            db: Some(db),
+            db_error: None,
+            store: None,
+            store_error: None,
+            locked: false,
+            cache: None,
+        }
+    }
+
+    fn key(s: &Inner) -> String {
+        layout_key(s).unwrap()
+    }
+
+    fn id_of(s: &Inner, name: &str) -> i64 {
+        s.db().unwrap().accounts().unwrap().into_iter().find(|a| a.name == name).unwrap().id
+    }
+
+    #[test]
+    fn pin_persists_and_db_file_is_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = inner(dir.path());
+        let db_file = dir.path().join("authenticator.db");
+        let before = std::fs::read(&db_file).unwrap();
+        let (k, a) = (key(&s), id_of(&s, "a"));
+        change_layout_inner(&mut s, &k, |l, items| layout::set_pinned(l, items, a, true)).unwrap();
+        change_layout_inner(&mut s, &k, |l, items| layout::set_order(l, items, layout::Section::Groups, &[2, 1])).unwrap();
+        assert_eq!(std::fs::read(&db_file).unwrap(), before, "layout must never write the shared DB");
+        let on_disk = Settings::load(&s.settings_path);
+        assert_eq!(on_disk.layout[&k].pinned, vec![a]);
+        assert_eq!(on_disk.layout, s.settings.layout);
+    }
+
+    #[test]
+    fn save_settings_keeps_stored_layout() {
+        // E3: Preferences sends a snapshot taken before the pin.
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = inner(dir.path());
+        let stale_ui_copy = s.settings.clone();
+        let (k, a) = (key(&s), id_of(&s, "a"));
+        change_layout_inner(&mut s, &k, |l, items| layout::set_pinned(l, items, a, true)).unwrap();
+        let mut theme_change = stale_ui_copy;
+        theme_change.theme = "dark".into();
+        theme_change.db_path = None;
+        save_settings_inner(&mut s, theme_change).unwrap();
+        assert_eq!(s.settings.theme, "dark");
+        assert_eq!(s.settings.layout[&k].pinned, vec![a]);
+        assert!(s.settings.db_path.is_some());
+        assert_eq!(Settings::load(&s.settings_path).layout[&k].pinned, vec![a]);
+    }
+
+    #[test]
+    fn failed_write_leaves_memory_unchanged() {
+        // E7: the settings path is a directory, so the write fails.
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = inner(dir.path());
+        s.settings_path = dir.path().join("blocked");
+        std::fs::create_dir(&s.settings_path).unwrap();
+        let (k, a) = (key(&s), id_of(&s, "a"));
+        let before = s.settings.layout.clone();
+        assert!(change_layout_inner(&mut s, &k, |l, items| layout::set_pinned(l, items, a, true)).is_err());
+        assert_eq!(s.settings.layout, before);
+        let mut prefs = s.settings.clone();
+        prefs.theme = "dark".into();
+        assert!(save_settings_inner(&mut s, prefs).is_err());
+        assert_eq!(s.settings.theme, "system");
+    }
+
+    #[test]
+    fn stale_db_path_is_rejected_and_layouts_are_per_db() {
+        // E8: two DBs with overlapping account ids.
+        let d1 = tempfile::tempdir().unwrap();
+        let d2 = tempfile::tempdir().unwrap();
+        let mut s = inner(d1.path());
+        let first = key(&s);
+        let a = id_of(&s, "a");
+        change_layout_inner(&mut s, &first, |l, items| layout::set_pinned(l, items, a, true)).unwrap();
+        let other = inner(d2.path());
+        assert_eq!(id_of(&other, "a"), a, "test needs overlapping ids");
+        s.db = other.db;
+        s.settings.db_path = other.settings.db_path;
+        let second = key(&s);
+        let e = change_layout_inner(&mut s, &first, |l, items| layout::set_pinned(l, items, a, false)).unwrap_err();
+        assert!(e.contains("database changed"), "{e}");
+        assert_eq!(s.settings.layout[&first].pinned, vec![a]);
+        assert!(!s.settings.layout.contains_key(&second));
+    }
+
+    #[test]
+    fn locked_app_rejects_layout_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = inner(dir.path());
+        s.locked = true;
+        let k = key(&s);
+        assert!(change_layout_inner(&mut s, &k, |l, items| {
+            layout::reset_order(l, items);
+            Ok(())
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn app_info_settings_never_carry_layout() {
+        // E10: AppInfo clears layout; an empty layout is not serialized at all.
+        let mut st = Settings::default();
+        st.layout.insert("x".into(), layout::DbLayout { pinned: vec![1], ..Default::default() });
+        st.layout.clear();
+        let json = serde_json::to_string(&st).unwrap();
+        assert!(!json.contains("layout"), "{json}");
+    }
 }

@@ -1,10 +1,34 @@
 <script lang="ts">
-  import { open, save } from "@tauri-apps/plugin-dialog";
+  import { untrack } from "svelte";
+  import { ask, open, save } from "@tauri-apps/plugin-dialog";
   import { api, type Settings } from "../lib/api";
   import { ui, applyTheme, refreshInfo, toast, toastError } from "../lib/stores.svelte";
   import Modal from "./Modal.svelte";
 
-  let { onclose }: { onclose: () => void } = $props();
+  let {
+    onclose,
+    dbPath = null,
+    canResetOrder = false,
+  }: { onclose: () => void; dbPath?: string | null; canResetOrder?: boolean } = $props();
+
+  let orderCustomised = $state(untrack(() => canResetOrder));
+
+  async function resetOrder() {
+    if (!dbPath) return;
+    const ok = await ask("Sort all groups and accounts alphabetically again? Pinned accounts stay pinned.", {
+      title: "Reset order",
+      kind: "warning",
+      okLabel: "Reset",
+    });
+    if (!ok) return;
+    try {
+      await api.resetOrder(dbPath);
+      orderCustomised = false;
+      toast("Order reset");
+    } catch (e) {
+      toastError(e);
+    }
+  }
 
   const info = $derived(ui.info!);
   let settings = $state<Settings>({ ...ui.info!.settings });
@@ -87,6 +111,14 @@
         </select>
       </label>
       <label class="row"><input type="checkbox" style="width:auto" bind:checked={settings.download_favicons} onchange={persist} /> Download provider icons</label>
+    </section>
+
+    <section class="stack">
+      <h3>List</h3>
+      <div class="row">
+        <button disabled={!orderCustomised || !dbPath} onclick={resetOrder}>Reset order to alphabetical</button>
+      </div>
+      <p class="small muted">Pins and order are stored only in this app. GNOME Authenticator keeps its own A–Z list.</p>
     </section>
 
     <section class="stack">
