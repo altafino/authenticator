@@ -1,0 +1,19 @@
+altafino/authenticator
+Copyright (C) 2026 altafino
+
+This program is a derivative work of GNOME Authenticator
+(https://gitlab.gnome.org/World/Authenticator), Copyright (C) Bilal Elmoussaoui
+and contributors, licensed under the GNU General Public License v3.0 or later.
+
+Ported or copied from GNOME Authenticator:
+  migrations/                       -> crates/core/migrations/ (verbatim)
+  src/models/otp.rs                 -> crates/core/src/otp.rs
+  src/models/algorithm.rs           -> crates/core/src/algorithm.rs
+  src/models/otp_uri.rs             -> crates/core/src/otp_uri.rs
+  src/models/keyring.rs             -> crates/core/src/secrets/mod.rs
+  src/models/{account,provider,providers,database}.rs -> crates/core/src/db.rs
+  src/backup/*.rs                   -> crates/core/src/backup/*.rs
+  src/backup/tests/*                -> crates/core/tests/fixtures/ (verbatim)
+  favicon-scrapper/                 -> crates/core/src/favicon.rs
+
+This program is distributed under the same license, GPL-3.0-or-later (see LICENSE).

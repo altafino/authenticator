@@ -1,0 +1,15 @@
+[package]
+name = "spike"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+authenticator-core = { path = "../core" }
+anyhow = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "time"] }
+rust-argon2 = { version = "3.0", default-features = false }
+hex = "0.4"
