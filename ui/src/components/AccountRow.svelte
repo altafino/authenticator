@@ -48,7 +48,7 @@
   {:else}
     <span class="handle-space" aria-hidden="true"></span>
   {/if}
-  <ProviderIcon provider={account.provider} size={32} />
+  <ProviderIcon provider={account.provider} icon={account.icon} size={32} />
   <button class="main grow" onclick={oncopy} title={account.provider.method === "hotp" ? "Copy and advance counter" : "Copy code"} disabled={!code?.code}>
     <span class="name">
       {#if showProvider}<span class="prov">{account.provider.name}</span> · {account.name}{:else}{account.name}{/if}

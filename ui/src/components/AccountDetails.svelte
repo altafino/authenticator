@@ -2,25 +2,30 @@
   import { onMount, untrack } from "svelte";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { ask } from "@tauri-apps/plugin-dialog";
+  import { ask, open } from "@tauri-apps/plugin-dialog";
   import { api, type Account, type Code, type Provider } from "../lib/api";
-  import { toast, toastError } from "../lib/stores.svelte";
+  import { toast, toastError, ui } from "../lib/stores.svelte";
   import Modal from "./Modal.svelte";
-  import ProviderIcon from "./ProviderIcon.svelte";
+  import ProviderIcon, { forgetProviderIcons } from "./ProviderIcon.svelte";
 
   let {
     account,
     code,
     now,
     pinned,
+    dbPath,
     ontogglepin,
+    onchanged,
     onclose,
   }: {
     account: Account;
     code: Code | undefined;
     now: number;
     pinned: boolean;
+    dbPath: string;
     ontogglepin: () => Promise<void> | void;
+    /** An icon changed: reload the list (and this account). */
+    onchanged: () => Promise<void> | void;
     onclose: () => void;
   } = $props();
 
@@ -63,6 +68,48 @@
     }
   }
 
+  const IMAGE_FILTER = [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"] }];
+
+  async function pickImage(): Promise<string | null> {
+    const path = await open({ multiple: false, directory: false, filters: IMAGE_FILTER });
+    return typeof path === "string" ? path : null;
+  }
+
+  async function iconChange(run: () => Promise<void>, done: string) {
+    busy = true;
+    try {
+      await run();
+      await onchanged();
+      toast(done);
+    } catch (e) {
+      toastError(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function chooseAccountIcon() {
+    const path = await pickImage();
+    if (path) await iconChange(() => api.setAccountIcon(dbPath, account.id, path), "Account icon set");
+  }
+
+  const removeAccountIcon = () => iconChange(() => api.setAccountIcon(dbPath, account.id, null), "Account icon removed");
+
+  async function chooseProviderImage() {
+    const path = await pickImage();
+    if (!path) return;
+    await iconChange(async () => {
+      await api.setProviderImage(account.provider.id, path);
+      forgetProviderIcons(account.provider.id);
+    }, "Provider image set");
+  }
+
+  const resetProviderImage = () =>
+    iconChange(async () => {
+      await api.setProviderImage(account.provider.id, null);
+      forgetProviderIcons(account.provider.id);
+    }, "Provider image reset");
+
   async function remove() {
     const ok = await ask(`Delete “${account.name}” (${account.provider.name})? This cannot be undone. The secret is removed from this app's secret store.`, {
       title: "Delete account",
@@ -83,7 +130,7 @@
 <Modal title="Account details" {onclose}>
   <div class="stack">
     <div class="row head">
-      <ProviderIcon provider={account.provider} size={96} />
+      <ProviderIcon provider={account.provider} icon={account.icon} size={96} />
       <div class="grow">
         <div class="code mono">{code?.code ?? "—"}</div>
         {#if code?.valid_until}<div class="small muted">{Math.ceil(code.valid_until - now)} s left</div>{/if}
@@ -95,6 +142,25 @@
       <button aria-pressed={pinned} onclick={ontogglepin}>{pinned ? "Unpin from top" : "Pin to top"}</button>
       <span class="small muted">Ctrl+D in the list</span>
     </div>
+
+    <section class="icons stack" aria-labelledby="det-icon-h">
+      <h3 id="det-icon-h" class="small muted">Icon</h3>
+      <div class="row icon-row">
+        <span class="grow">This account only</span>
+        <button disabled={busy} onclick={chooseAccountIcon}>{account.icon ? "Change…" : "Choose image…"}</button>
+        {#if account.icon}<button disabled={busy} onclick={removeAccountIcon}>Remove</button>{/if}
+      </div>
+      <div class="row icon-row">
+        <span class="grow">
+          All “{account.provider.name}” accounts
+          <span class="small muted">· also shown in GNOME Authenticator</span>
+        </span>
+        <button disabled={busy || ui.info?.db_read_only} onclick={chooseProviderImage}>Choose image…</button>
+        {#if account.provider.image_uri}
+          <button disabled={busy || ui.info?.db_read_only} onclick={resetProviderImage} title="Use the website's icon again">Reset</button>
+        {/if}
+      </div>
+    </section>
 
     <label class="field">Account <input bind:value={name} /></label>
     <label class="field">
@@ -144,6 +210,17 @@
 <style>
   .head {
     gap: 14px;
+  }
+  .icons {
+    gap: 6px;
+  }
+  .icons h3 {
+    margin: 0;
+    font-weight: 600;
+  }
+  .icon-row {
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .code {
     font-size: 30px;

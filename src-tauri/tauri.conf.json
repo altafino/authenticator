@@ -3,7 +3,7 @@
   "productName": "Authenticator",
   "mainBinaryName": "altafino-authenticator",
   "identifier": "com.altafino.authenticator",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "build": {
     "beforeDevCommand": "pnpm --dir ui dev",
     "devUrl": "http://localhost:5173",

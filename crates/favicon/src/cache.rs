@@ -150,6 +150,63 @@ fn write_scaled(original: &Path, name: &str, cache_dir: &Path) -> anyhow::Result
     Ok(())
 }
 
+/// Largest image file accepted by [`store_custom_image`].
+pub const MAX_CUSTOM_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Cache name for a user-chosen provider image.
+///
+/// Upstream (`providers/page.rs::save`) uses `base64(basename of the chosen file)`. Any
+/// name works for GNOME Authenticator as long as the `{name}_32x32` / `{name}_96x96`
+/// files exist, so this encodes `seed` instead. Characters other than ASCII letters,
+/// digits and `_` are dropped first: base64 of those can never contain `/` (which would
+/// point into a sub-directory) because none of them has its low six bits all set.
+#[must_use]
+pub fn custom_image_name(seed: &str) -> String {
+    let clean: String = seed.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    let raw = if clean.is_empty() { "custom".to_owned() } else { clean };
+    data_encoding::BASE64.encode(raw.as_bytes())
+}
+
+/// Blocking: decode the image file `src` (PNG, JPEG, WebP, GIF, BMP or ICO) and write
+/// upstream's `{name}_32x32` and `{name}_96x96` PNG files into `cache_dir`.
+///
+/// Unlike upstream, which stretches the image, it is centre-cropped to a square first.
+///
+/// # Errors
+///
+/// If `src` is larger than [`MAX_CUSTOM_IMAGE_BYTES`], is not a supported image, or
+/// the files cannot be written.
+pub fn store_custom_image(src: &Path, name: &str, cache_dir: &Path) -> anyhow::Result<()> {
+    let len = std::fs::metadata(src).with_context(|| format!("reading {}", src.display()))?.len();
+    anyhow::ensure!(len <= MAX_CUSTOM_IMAGE_BYTES, "the image is larger than 20 MB");
+    let image = image::ImageReader::open(src)?
+        .with_guessed_format()?
+        .decode()
+        .map_err(|e| {
+            tracing::debug!("decoding {}: {e}", src.display());
+            anyhow::anyhow!("this file is not an image this app can read (PNG, JPEG, WebP, GIF, BMP or ICO)")
+        })?;
+    std::fs::create_dir_all(cache_dir).with_context(|| format!("creating {}", cache_dir.display()))?;
+    for size in ICON_SIZES {
+        let scaled = image.resize_to_fill(size, size, image::imageops::FilterType::Lanczos3);
+        let path = cache_dir.join(variant_name(name, size));
+        scaled
+            .save_with_format(&path, image::ImageFormat::Png)
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Remove the cached variants of `name` from `cache_dir` (missing files are fine).
+pub fn remove_cached(name: &str, cache_dir: &Path) {
+    if name.is_empty() || name.contains('/') || name == INVALID_IMAGE_URI {
+        return;
+    }
+    for size in ICON_SIZES {
+        let _ = std::fs::remove_file(cache_dir.join(variant_name(name, size)));
+    }
+}
+
 async fn link_or_copy(target: &Path, link: &Path) -> anyhow::Result<()> {
     // Upstream fails here if the link already exists (EEXIST), which turns a
     // re-fetch of an SVG icon into "invalid"; replace it instead.
@@ -377,5 +434,52 @@ mod tests {
                 std::fs::metadata(&path).unwrap().len()
             );
         }
+    }
+
+    #[test]
+    fn custom_image_name_never_contains_a_slash() {
+        // Every 1–3 character string over the kept alphabet, plus junk that gets dropped.
+        let alphabet: Vec<char> = ('a'..='z').chain('A'..='Z').chain('0'..='9').chain(['_']).collect();
+        for &a in &alphabet {
+            for &b in &alphabet {
+                for c in [None, Some('_'), Some('z'), Some('9')] {
+                    let seed: String = [Some(a), Some(b), c].into_iter().flatten().collect();
+                    let n = custom_image_name(&format!("?>\u{ff}{seed}"));
+                    assert!(!n.contains('/') && n != INVALID_IMAGE_URI, "{seed} -> {n}");
+                }
+            }
+        }
+        assert_eq!(custom_image_name("custom_7_1"), data_encoding::BASE64.encode(b"custom_7_1"));
+        assert!(!custom_image_name("???").is_empty());
+    }
+
+    #[test]
+    fn store_custom_image_writes_square_pngs_found_by_cached_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        // A wide 60x20 JPEG: cropped to a square, not stretched.
+        let src = dir.path().join("logo.jpg");
+        image::RgbImage::from_pixel(60, 20, image::Rgb([200, 30, 30]))
+            .save_with_format(&src, image::ImageFormat::Jpeg)
+            .unwrap();
+        let cache = dir.path().join("favicons");
+        let name = custom_image_name("custom_7_1");
+        store_custom_image(&src, &name, &cache).unwrap();
+        for size in ICON_SIZES {
+            let path = cached_icon(&name, size, std::slice::from_ref(&cache)).expect("variant written");
+            let img = image::ImageReader::open(&path).unwrap().with_guessed_format().unwrap().decode().unwrap();
+            assert_eq!((img.width(), img.height()), (size, size));
+            assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG"));
+        }
+        remove_cached(&name, &cache);
+        assert!(cached_icon(&name, 32, std::slice::from_ref(&cache)).is_none());
+    }
+
+    #[test]
+    fn store_custom_image_rejects_non_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("notes.txt");
+        std::fs::write(&src, "hello").unwrap();
+        let err = store_custom_image(&src, "x", dir.path()).unwrap_err();
+        assert!(format!("{err:#}").contains("not an image"), "{err:#}");
     }
 }

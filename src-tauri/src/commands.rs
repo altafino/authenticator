@@ -184,6 +184,8 @@ pub struct AccountView {
     counter: u32,
     provider: ProviderRow,
     has_secret: bool,
+    /// Custom per-account icon (this app only), or None to show the provider's.
+    icon: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -247,6 +249,7 @@ pub fn accounts(state: State<'_, AppState>) -> CmdResult<AccountsView> {
             a.id,
             AccountView {
                 has_secret: secrets.contains_key(&a.token_id),
+                icon: layout.icons.get(&a.id.to_string()).cloned(),
                 id: a.id,
                 name: a.name,
                 counter: a.counter,
@@ -940,6 +943,129 @@ pub async fn provider_icon(state: State<'_, AppState>, id: i64, size: u32) -> Cm
         }
     }
     Ok(authenticator_favicon::cached_icon(&image_uri, size, &dirs).and_then(|p| data_url(&p)))
+}
+
+// ---------------------------------------------------------------- custom icons
+
+/// Per-account icons live next to settings.json: `<config>/account-icons/{name}_{32|96}x..`.
+fn account_icon_dir(s: &crate::state::Inner) -> PathBuf {
+    s.settings_path.parent().map(|p| p.join("account-icons")).unwrap_or_else(|| PathBuf::from("account-icons"))
+}
+
+fn unix_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default()
+}
+
+/// Account icon names are ours (`{id}-{millis}`); reject anything else before touching the disk.
+fn valid_account_icon_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_digit() || c == '-')
+}
+
+/// Decode an image on a worker thread and write the 32/96 PNG variants as `name` into `dirs[0]`
+/// (required) and the other dirs (best effort).
+async fn store_image(src: String, name: String, dirs: Vec<PathBuf>) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let src = PathBuf::from(src);
+        let (first, rest) = dirs.split_first().ok_or_else(|| anyhow::anyhow!("no cache directory"))?;
+        authenticator_favicon::store_custom_image(&src, &name, first)?;
+        for d in rest {
+            let _ = authenticator_favicon::store_custom_image(&src, &name, d);
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// Set a provider's image from an image file, the way upstream's provider page does: two PNG
+/// variants in the favicon cache, and the cache name in `providers.image_uri`, so GNOME
+/// Authenticator shows it too. `path: None` clears it; the website favicon is fetched again.
+#[tauri::command]
+pub async fn set_provider_image(state: State<'_, AppState>, id: i64, path: Option<String>) -> CmdResult<()> {
+    {
+        let s = state.0.lock().unwrap();
+        s.unlocked().map_err(err)?;
+        let db = s.db().map_err(err)?;
+        if db.is_read_only() {
+            return Err("The database is open read-only".into());
+        }
+        db.provider(id).map_err(err)?.ok_or("This provider no longer exists")?;
+    }
+    let (name, dirs) = match path {
+        Some(src) => {
+            let name = authenticator_favicon::custom_image_name(&format!("custom_{id}_{}", unix_millis()));
+            let mut dirs: Vec<PathBuf> = authenticator_favicon::default_cache_dir().into_iter().collect();
+            // Sharing the GNOME flatpak's DB: it only looks in its own cache, so put a copy there too.
+            #[cfg(target_os = "linux")]
+            dirs.extend(authenticator_favicon::flatpak_cache_dir().filter(|d| d.is_dir()));
+            store_image(src, name.clone(), dirs.clone()).await?;
+            (Some(name), dirs)
+        }
+        None => (None, Vec::new()),
+    };
+    let s = state.0.lock().unwrap();
+    let res = s.db().and_then(|db| db.set_provider_image_uri(id, name.as_deref())).map_err(err);
+    if let (Err(_), Some(n)) = (&res, &name) {
+        dirs.iter().for_each(|d| authenticator_favicon::remove_cached(n, d));
+    }
+    res
+}
+
+/// Set (`path`) or remove (`None`) an account's own icon. Stored only in this app (the shared
+/// DB has no per-account image); the provider image stays the fallback.
+#[tauri::command]
+pub async fn set_account_icon(state: State<'_, AppState>, db_path: String, id: i64, path: Option<String>) -> CmdResult<()> {
+    let dir = {
+        let s = state.0.lock().unwrap();
+        s.unlocked().map_err(err)?;
+        account_icon_dir(&s)
+    };
+    let name = match path {
+        Some(src) => {
+            let name = format!("{id}-{}", unix_millis());
+            store_image(src, name.clone(), vec![dir.clone()]).await?;
+            Some(name)
+        }
+        None => None,
+    };
+    let mut old = None;
+    let res = {
+        let mut s = state.0.lock().unwrap();
+        change_layout_inner(&mut s, &db_path, |l, items| {
+            old = layout::set_icon(l, items, id, name.clone())?;
+            Ok(())
+        })
+    };
+    match res {
+        Ok(()) => {
+            if let Some(o) = old.filter(|o| valid_account_icon_name(o)) {
+                authenticator_favicon::remove_cached(&o, &dir);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            if let Some(n) = &name {
+                authenticator_favicon::remove_cached(n, &dir);
+            }
+            Err(e)
+        }
+    }
+}
+
+/// An account's own icon as a data URL.
+#[tauri::command]
+pub fn account_icon(state: State<'_, AppState>, name: String, size: u32) -> CmdResult<Option<String>> {
+    if !valid_account_icon_name(&name) {
+        return Err("invalid icon name".into());
+    }
+    let s = state.0.lock().unwrap();
+    s.unlocked().map_err(err)?;
+    let size = if size >= 96 { 96 } else { 32 };
+    Ok(authenticator_favicon::cached_icon(&name, size, &[account_icon_dir(&s)]).and_then(|p| data_url(&p)))
 }
 
 #[cfg(test)]

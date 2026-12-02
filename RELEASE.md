@@ -1,5 +1,24 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Custom icons.** In Account Details, choose an image for *this account only* (kept in this app) or for *all
+  accounts of the provider*. The provider image is saved the way GNOME Authenticator saves it, so the GNOME app shows
+  it too. It can also be set in Providers → edit. PNG, JPEG, WebP, GIF, BMP and ICO are accepted; images are
+  centre-cropped to a square. "Reset" goes back to the website's icon.
+
+## v0.1.1 (2026-12-01)
+
+### Fixed
+- **Pin to Dash / dock (GNOME):** the Arch package and the Flatpak can now be pinned. Their desktop entry was missing
+  `StartupWMClass`, so GNOME could not match the window (`altafino-authenticator`) to the app entry
+  (`com.altafino.authenticator`) and showed it as an unknown window. The `.deb`, `.rpm` and AppImage were not affected.
+
+### Build
+- The release workflow pre-downloads Tauri's GStreamer asset plugin and checks its hash itself; Tauri's own download
+  of it failed its hash check on CI and blocked the Linux packages.
+
 ## v0.1.0 (2026-12-01)
 
 First release. A cross-platform (Linux, macOS, Windows) Tauri port of

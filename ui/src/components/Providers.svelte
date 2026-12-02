@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { open } from "@tauri-apps/plugin-dialog";
   import { api, type Algorithm, type Method, type Provider } from "../lib/api";
-  import { toast, toastError } from "../lib/stores.svelte";
+  import { toast, toastError, ui } from "../lib/stores.svelte";
   import Modal from "./Modal.svelte";
-  import ProviderIcon from "./ProviderIcon.svelte";
+  import ProviderIcon, { forgetProviderIcons } from "./ProviderIcon.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -54,6 +55,31 @@
     }
   }
 
+  /** The provider being edited, as last loaded (for its current image). */
+  const editing = $derived(draft?.id ? providers.find((p) => p.id === draft!.id) ?? null : null);
+
+  async function setImage(reset: boolean) {
+    if (!editing) return;
+    let path: string | null = null;
+    if (!reset) {
+      const picked = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"] }],
+      });
+      if (typeof picked !== "string") return;
+      path = picked;
+    }
+    try {
+      await api.setProviderImage(editing.id, path);
+      forgetProviderIcons(editing.id);
+      await load();
+      toast(reset ? "Provider image reset" : "Provider image set");
+    } catch (err) {
+      toastError(err);
+    }
+  }
+
   async function remove() {
     if (!draft?.id) return;
     try {
@@ -70,6 +96,20 @@
 <Modal title={draft ? (draft.id ? "Edit provider" : "New provider") : "Providers"} {onclose}>
   {#if draft}
     <form id="prov-form" class="stack" onsubmit={save}>
+      {#if editing}
+        <div class="row image-row">
+          <ProviderIcon provider={editing} size={96} />
+          <div class="stack">
+            <div class="row">
+              <button type="button" disabled={ui.info?.db_read_only} onclick={() => setImage(false)}>Choose image…</button>
+              {#if editing.image_uri}
+                <button type="button" disabled={ui.info?.db_read_only} onclick={() => setImage(true)} title="Use the website's icon again">Reset</button>
+              {/if}
+            </div>
+            <span class="small muted">Shown for every account of this provider, also in GNOME Authenticator.</span>
+          </div>
+        </div>
+      {/if}
       <label class="field">Name <input required bind:value={draft.name} /></label>
       <label class="field">Website <input type="url" bind:value={draft.website} /></label>
       <label class="field">Help URL <input type="url" bind:value={draft.help_url} /></label>
@@ -153,5 +193,9 @@
   }
   p {
     margin: 0;
+  }
+  .image-row {
+    gap: 14px;
+    align-items: center;
   }
 </style>

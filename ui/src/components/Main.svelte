@@ -269,6 +269,13 @@
     await refreshInfo();
   }
 
+  /** Reload after an icon change and point the open details at the fresh row. */
+  async function refreshDetails() {
+    const id = details?.id;
+    await load();
+    details = allAccounts.find((a) => a.id === id) ?? null;
+  }
+
   function closeAll() {
     dialog = null;
     details = null;
@@ -394,7 +401,9 @@
     code={codes[details.id]}
     {now}
     pinned={pinnedIds.has(details.id)}
+    dbPath={view?.db_path ?? ""}
     ontogglepin={() => togglePin(details!.id)}
+    onchanged={refreshDetails}
     onclose={closeAll}
   />
 {/if}

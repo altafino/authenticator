@@ -24,11 +24,15 @@ pub struct DbLayout {
     pub group_order: Vec<i64>,
     /// Provider id (as string, JSON keys are strings) -> account ids in display order.
     pub account_order: BTreeMap<String, Vec<i64>>,
+    /// Account id (as string) -> name of its custom icon in this app's `account-icons`
+    /// folder. This app only: the shared DB has no per-account image.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub icons: BTreeMap<String, String>,
 }
 
 impl DbLayout {
     pub fn is_empty(&self) -> bool {
-        self.pinned.is_empty() && self.group_order.is_empty() && self.account_order.is_empty()
+        self.pinned.is_empty() && self.group_order.is_empty() && self.account_order.is_empty() && self.icons.is_empty()
     }
 
     /// True when there is a manual order to reset (pins don't count, D15).
@@ -168,6 +172,20 @@ pub fn prune(layout: &mut DbLayout, items: &[Item]) {
         list.retain(|id| items.iter().any(|i| i.id == *id && pid.parse() == Ok(i.provider_id)));
         keep && !list.is_empty()
     });
+    layout.icons.retain(|id, _| id.parse::<i64>().is_ok_and(|id| ids.contains(&id)));
+}
+
+/// Set (`Some(name)`) or clear an account's custom icon. Returns the name it replaced.
+pub fn set_icon(layout: &mut DbLayout, items: &[Item], id: i64, icon: Option<String>) -> Result<Option<String>, String> {
+    if !items.iter().any(|i| i.id == id) {
+        return Err("This account no longer exists. Reload the list.".into());
+    }
+    let old = match icon {
+        Some(name) => layout.icons.insert(id.to_string(), name),
+        None => layout.icons.remove(&id.to_string()),
+    };
+    prune(layout, items);
+    Ok(old)
 }
 
 /// Pin (appended at the end of Pinned) or unpin an account.
@@ -258,6 +276,7 @@ mod tests {
             pinned: vec![99, 1],
             group_order: vec![77, 3, 1],
             account_order: BTreeMap::from([("1".into(), vec![88, 3, 1]), ("42".into(), vec![9])]),
+            ..Default::default()
         };
         let s = build_sections(&l, &items());
         assert_eq!(s.pinned, vec![1]);
@@ -346,5 +365,22 @@ mod tests {
         assert_eq!(s, Section::Group { provider_id: 7 });
         let s: Section = serde_json::from_str(r#"{"kind":"pinned"}"#).unwrap();
         assert_eq!(s, Section::Pinned);
+    }
+
+    #[test]
+    fn icons_survive_reorder_and_reset_and_are_pruned_with_their_account() {
+        let items = vec![item(1, "a", 10, "P"), item(2, "b", 10, "P")];
+        let mut l = DbLayout::default();
+        assert_eq!(set_icon(&mut l, &items, 1, Some("1-100".into())), Ok(None));
+        assert_eq!(set_icon(&mut l, &items, 1, Some("1-200".into())), Ok(Some("1-100".into())));
+        assert!(!l.is_empty() && !l.has_custom_order());
+        set_order(&mut l, &items, Section::Group { provider_id: 10 }, &[2, 1]).unwrap();
+        reset_order(&mut l, &items);
+        assert_eq!(l.icons.get("1").map(String::as_str), Some("1-200"));
+        // Account 1 deleted (by either app): its icon entry goes on the next write.
+        prune(&mut l, &items[1..]);
+        assert!(l.icons.is_empty());
+        assert!(set_icon(&mut l, &items, 99, Some("x".into())).is_err());
+        assert_eq!(set_icon(&mut l, &items, 2, None), Ok(None));
     }
 }
