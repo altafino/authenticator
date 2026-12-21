@@ -1,12 +1,15 @@
 # Release notes
 
-## Unreleased
+## v0.2.0 (2026-12-21)
 
 ### Added
 - **Custom icons.** In Account Details, choose an image for *this account only* (kept in this app) or for *all
   accounts of the provider*. The provider image is saved the way GNOME Authenticator saves it, so the GNOME app shows
   it too. It can also be set in Providers → edit. PNG, JPEG, WebP, GIF, BMP and ICO are accepted; images are
   centre-cropped to a square. "Reset" goes back to the website's icon.
+
+### Docs
+- README rewritten: features, install table per system, and screenshots.
 
 ## v0.1.1 (2026-12-01)
 
