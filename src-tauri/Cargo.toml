@@ -18,6 +18,7 @@ authenticator-favicon = { path = "../crates/favicon" }
 anyhow = "1"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "charset", "http2", "system-proxy"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg", "image"] }
 rqrr = { version = "0.10", default-features = false, features = ["img"] }
 serde = { version = "1", features = ["derive"] }

@@ -5,6 +5,7 @@ mod layout;
 mod qr;
 mod settings;
 mod state;
+mod update;
 
 use tauri::Manager;
 
@@ -64,6 +65,8 @@ pub fn run() {
             commands::adopt_flatpak,
             commands::export_file,
             commands::provider_icon,
+            update::about_info,
+            update::check_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
