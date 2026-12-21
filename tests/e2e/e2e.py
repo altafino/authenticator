@@ -293,11 +293,20 @@ def about(app):
     print("about dialog")
     app.click_text("☰")
     app.click_text("About")
-    app.wait_text("Git repo")
+    app.wait_text("Check for updates")
+    app.wait_text("Development build")  # the e2e binary runs from target/debug
     t = app.text()
     version = json.load(open(os.path.join(os.path.dirname(__file__), "..", "..", "src-tauri", "tauri.conf.json")))["version"]
-    check(f"v{version}" in t and "altafino" in t and "github.com/altafino/authenticator" in t, "About shows release, author and repo")
+    check(f"Version {version}" in t and "altafino" in t and "Source code" in t, "About shows version, author and links")
     app.shot("about")
+    # The check talks to GitHub; any clear outcome passes, so a flaky network can't fail the suite.
+    app.click_text("Check for updates")
+    app.wait(
+        lambda: any(s in app.text() for s in ("latest version", "is available", "Couldn't check for updates")),
+        "update check outcome",
+    )
+    app.shot("about-checked")
+    print("  ok: update check ->", next(l for l in app.text().splitlines() if any(s in l for s in ("latest version", "is available", "Couldn't check"))))
     app.click_text("✕")
     time.sleep(0.3)
 

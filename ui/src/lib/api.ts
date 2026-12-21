@@ -127,8 +127,29 @@ export interface AdoptReport {
 
 export type ExportFormat = "aegis" | "and_otp" | "otpauth_list";
 
+export type InstallKind = "appimage" | "flatpak" | "arch" | "deb" | "rpm" | "dmg" | "msi" | "dev" | "other";
+
+export interface AboutInfo {
+  version: string;
+  install_kind: InstallKind;
+  os: string;
+  arch: string;
+}
+
+export interface UpdateCheck {
+  current: string;
+  latest: string;
+  /** The latest release is newer than the running version. */
+  newer: boolean;
+  /** The release page on GitHub. */
+  url: string;
+  published_at: string | null;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  aboutInfo: () => invoke<AboutInfo>("about_info"),
+  checkUpdate: () => invoke<UpdateCheck>("check_update"),
   chooseDb: (path: string, create: boolean) => invoke<void>("choose_db", { path, create }),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   unlock: (password: string) => invoke<boolean>("unlock", { password }),

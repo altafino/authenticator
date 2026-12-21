@@ -314,6 +314,7 @@ dependencies = [
  "base64 0.22.1",
  "image",
  "qrcode",
+ "reqwest",
  "rqrr",
  "serde",
  "serde_json",
