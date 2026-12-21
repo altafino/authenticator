@@ -1,5 +1,15 @@
 # Release notes
 
+## v0.3.0 (2026-12-21)
+
+### Added
+- **New About dialog.** Shows the app icon, version with commit and date, how the app was installed (AppImage,
+  Flatpak, Arch package, `.deb`, `.rpm`, macOS, Windows), the system, database and secret store, and links to the
+  release notes, source code and issue tracker. **Copy details** copies version, install type and system for bug
+  reports (no file paths).
+- **Check for updates** in About: asks GitHub for the latest release and says whether a newer version is out, with a
+  link to its release page. It sends one anonymous request; nothing about you or your accounts is sent.
+
 ## v0.2.0 (2026-12-21)
 
 ### Added
