@@ -16,3 +16,4 @@ packaging/arch/*.pkg.tar.*
 /build/
 /dist/
 .gstack/
+__pycache__/
