@@ -1,5 +1,16 @@
 # Release notes
 
+## v0.4.0 (2026-12-22)
+
+### Added
+- **Codes can be selected.** Drag over a code, or double-click it, and copy it with the usual shortcut
+  (Ctrl+C, Cmd+C on macOS). The clipboard gets the digits without the space shown in the middle.
+- **Ctrl+C on an account.** With nothing selected, it copies the code of the focused account.
+- **Right-click menu** with "Copy code" on every account and in Account Details. The Menu key and Shift+F10 open it too.
+
+Clicking a code still copies it. For HOTP accounts, copying the whole code moves the counter on, whichever way it is
+copied; selecting it does not. (The click at the start of a double-click still counts as a copy.)
+
 ## v0.3.0 (2026-12-21)
 
 ### Added
