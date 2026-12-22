@@ -292,6 +292,12 @@ def select_and_copy(app):
     check(app.clipboard() == code, "one click on a code still copies it")
 
     fresh_period()
+    code = app.code_of("b1")
+    bx = app.code_box("b1")
+    app.pointer(bx[2] + 40, (bx[1] + bx[3]) / 2, [DOWN, UP])
+    check(app.clipboard() == code, "a click on the empty space beside a code copies it")
+
+    fresh_period()
     code = app.code_of("a1")
     app.focus_row("a1")
     app.ctrl("c")

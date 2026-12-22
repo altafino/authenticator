@@ -38,8 +38,9 @@
   const label = $derived(showProvider ? `${account.provider.name} · ${account.name}` : account.name);
 
   /** A click copies, but the click that ends a drag-select or belongs to a double-click must not. */
-  function clickCode(e: MouseEvent) {
-    if (e.detail > 1 || selectedCode()) return;
+  function clickBody(e: MouseEvent) {
+    if (!code?.code || e.detail > 1 || selectedCode()) return;
+    if ((e.target as HTMLElement).closest(".main")) return; // the button copies by itself
     oncopy();
   }
 
@@ -68,11 +69,11 @@
   {/if}
   <ProviderIcon provider={account.provider} icon={account.icon} size={32} />
   <!-- The code sits beside the button, not in it: text inside a button can't be selected. -->
-  <div class="body grow">
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the button is the keyboard way) -->
+  <div class="body grow" class:copyable={!!code?.code} title={code?.code ? copyTitle : undefined} onclick={clickBody}>
     <button
       class="main"
       onclick={oncopy}
-      title={copyTitle}
       disabled={!code?.code}
       aria-labelledby={`name-${account.id} code-${account.id}`}
     >
@@ -82,15 +83,13 @@
     </button>
     {#if code?.code}
       <!-- tabindex -1: clicking focuses the row, so Ctrl+C still works after the code rolls over. -->
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the button above is the keyboard way) -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
       <span
         class="code mono"
         class:soon={remaining !== null && remaining < 5}
         id={`code-${account.id}`}
         data-code-id={account.id}
         tabindex="-1"
-        title={copyTitle}
-        onclick={clickCode}
         ondblclick={selectWhole}>{code.code}</span
       >
     {:else}
@@ -164,7 +163,10 @@
     min-width: 0;
     border-radius: 8px;
   }
-  .body:has(.main:hover:not(:disabled), .code:hover) {
+  .body.copyable {
+    cursor: pointer;
+  }
+  .body.copyable:hover {
     background: var(--surface-2);
   }
   .main {
