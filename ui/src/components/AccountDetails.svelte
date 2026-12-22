@@ -5,6 +5,8 @@
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { api, type Account, type Code, type Provider } from "../lib/api";
   import { toast, toastError, ui } from "../lib/stores.svelte";
+  import { selectWhole } from "../lib/codeSelection";
+  import CodeMenu, { menuPos, type MenuPos } from "./CodeMenu.svelte";
   import Modal from "./Modal.svelte";
   import ProviderIcon, { forgetProviderIcons } from "./ProviderIcon.svelte";
 
@@ -15,6 +17,7 @@
     pinned,
     dbPath,
     ontogglepin,
+    oncopy,
     onchanged,
     onclose,
   }: {
@@ -24,6 +27,7 @@
     pinned: boolean;
     dbPath: string;
     ontogglepin: () => Promise<void> | void;
+    oncopy: () => void;
     /** An icon changed: reload the list (and this account). */
     onchanged: () => Promise<void> | void;
     onclose: () => void;
@@ -35,6 +39,13 @@
   let providers = $state<Provider[]>([]);
   let secret = $state<{ secret: string; uri: string; qr_svg: string } | null>(null);
   let busy = $state(false);
+  let menu = $state<MenuPos | null>(null);
+
+  // Copying an HOTP code here advances the stored counter; Save must not write the old one back.
+  let storedCounter = untrack(() => account.counter);
+  $effect(() => {
+    if (account.counter !== storedCounter) counter = storedCounter = account.counter;
+  });
 
   onMount(async () => {
     providers = await api.providers().catch(() => []);
@@ -132,7 +143,22 @@
     <div class="row head">
       <ProviderIcon provider={account.provider} icon={account.icon} size={96} />
       <div class="grow">
-        <div class="code mono">{code?.code ?? "—"}</div>
+        {#if code?.code}
+          <!-- svelte-ignore a11y_no_static_element_interactions (tabindex makes the menu reachable by keyboard) -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <span
+            class="code mono"
+            data-code-id={account.id}
+            tabindex="0"
+            ondblclick={selectWhole}
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              menu = menuPos(e);
+            }}>{code.code}</span
+          >
+        {:else}
+          <div class="code mono">—</div>
+        {/if}
         {#if code?.valid_until}<div class="small muted">{Math.ceil(code.valid_until - now)} s left</div>{/if}
         {#if !account.has_secret}<div class="small danger-text">Secret missing — import it from a backup</div>{/if}
       </div>
@@ -205,6 +231,15 @@
     <button onclick={onclose}>Cancel</button>
     <button class="primary" disabled={busy || !name.trim() || !providerName.trim()} onclick={save}>Save</button>
   {/snippet}
+  <!-- Inside the dialog: everything outside a modal dialog is inert. -->
+  {#if menu}
+    <CodeMenu
+      pos={menu}
+      label={account.provider.method === "hotp" ? "Copy code and advance counter" : "Copy code"}
+      {oncopy}
+      onclose={() => (menu = null)}
+    />
+  {/if}
 </Modal>
 
 <style>
@@ -226,6 +261,16 @@
     font-size: 30px;
     font-weight: 700;
     color: var(--accent);
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  span.code {
+    cursor: text;
+    border-radius: 6px;
+  }
+  span.code:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
   .danger-text {
     color: var(--danger);

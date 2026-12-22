@@ -64,7 +64,9 @@ Type: UI 15px; labels and group headers 13px (headers 600); account name 14px `-
 
 ### Account row
 Provider icon 32px · name (14px muted, ellipsis) over code (24px accent mono) · countdown ring · details chevron.
-Clicking anywhere except the handle and buttons copies the code.
+Clicking the name or the code copies the code. The code is selectable text: a drag selects without copying, a
+double-click selects all of it, and Ctrl+C copies the selection without the display space (or the focused account's code
+when nothing is selected). Right-click, the Menu key or Shift+F10 opens a "Copy code" menu.
 
 ### Pinned row label
 In the Pinned section the name reads `Provider · account` (provider in `--text`, ` · account` in `--muted`),

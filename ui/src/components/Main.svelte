@@ -5,7 +5,9 @@
   import { api, errorText, type Account, type AccountsView, type Code, type Section } from "../lib/api";
   import { ui, refreshInfo, toast, toastError } from "../lib/stores.svelte";
   import { move, startDrag, step } from "../lib/reorder";
+  import { selectedCode } from "../lib/codeSelection";
   import AccountRow from "./AccountRow.svelte";
+  import CodeMenu, { menuPos, type MenuPos } from "./CodeMenu.svelte";
   import AddAccount from "./AddAccount.svelte";
   import AccountDetails from "./AccountDetails.svelte";
   import Preferences from "./Preferences.svelte";
@@ -20,6 +22,7 @@
   let dialog = $state<null | "add" | "prefs" | "providers" | "backup" | "about">(null);
   let details = $state<Account | null>(null);
   let menuOpen = $state(false);
+  let codeMenu = $state<{ pos: MenuPos; account: Account } | null>(null);
   let searchEl = $state<HTMLInputElement>();
   let scroller = $state<HTMLElement>();
   let announcement = $state("");
@@ -52,9 +55,11 @@
       if (expired) loadCodes().catch(toastError);
     }, 250);
     window.addEventListener("keydown", onKey);
+    document.addEventListener("copy", onCopySelection);
     return () => {
       clearInterval(t);
       window.removeEventListener("keydown", onKey);
+      document.removeEventListener("copy", onCopySelection);
     };
   });
 
@@ -83,6 +88,13 @@
       if (id !== null) {
         e.preventDefault();
         togglePin(id);
+      }
+    } else if (mod && e.key === "c" && !dialog && !details && window.getSelection()?.isCollapsed !== false) {
+      // Nothing selected: copy the focused account's code. Selected text goes through the "copy" event.
+      const a = allAccounts.find((x) => x.id === focusedAccountId());
+      if (a) {
+        e.preventDefault();
+        copy(a);
       }
     } else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !dialog && !details) {
       if (keyboardMove(e.key === "ArrowUp" ? -1 : 1)) e.preventDefault();
@@ -122,14 +134,34 @@
     if (!c?.code) return;
     try {
       await writeText(c.code.replace(/\s/g, ""));
-      toast("Code copied");
-      if (a.provider.method === "hotp") {
-        await api.hotpAdvance(a.id);
-        await load();
-      }
+      await copied(a);
     } catch (e) {
       toastError(e);
     }
+  }
+
+  /** After a code was copied, however it was copied: HOTP codes are used up. */
+  async function copied(a: Account) {
+    toast("Code copied");
+    if (a.provider.method === "hotp") {
+      await api.hotpAdvance(a.id);
+      if (details) await refreshDetails();
+      else await load();
+    }
+  }
+
+  /** The system copy command on selected digits: put them on the clipboard without the display space. */
+  function onCopySelection(e: ClipboardEvent) {
+    const sel = selectedCode();
+    if (!sel || !e.clipboardData) return;
+    e.clipboardData.setData("text/plain", sel.text);
+    e.preventDefault();
+    const a = allAccounts.find((x) => x.id === sel.id);
+    if (a && sel.whole) copied(a).catch(toastError);
+  }
+
+  function openMenu(e: MouseEvent, account: Account) {
+    codeMenu = { pos: menuPos(e), account };
   }
 
   async function togglePin(id: number) {
@@ -345,6 +377,7 @@
                 showProvider
                 draggable={!searching}
                 oncopy={() => copy(a)}
+                onmenu={(e) => openMenu(e, a)}
                 onopen={() => (details = a)}
                 ontogglepin={() => togglePin(a.id)}
                 ondragstart={(e) => dragRow(e, { kind: "pinned" })}
@@ -376,6 +409,7 @@
                   {now}
                   draggable={!searching}
                   oncopy={() => copy(a)}
+                  onmenu={(e) => openMenu(e, a)}
                   onopen={() => (details = a)}
                   ontogglepin={() => togglePin(a.id)}
                   ondragstart={(e) => dragRow(e, { kind: "group", provider_id: g.provider.id })}
@@ -403,8 +437,18 @@
     pinned={pinnedIds.has(details.id)}
     dbPath={view?.db_path ?? ""}
     ontogglepin={() => togglePin(details!.id)}
+    oncopy={() => copy(details!)}
     onchanged={refreshDetails}
     onclose={closeAll}
+  />
+{/if}
+
+{#if codeMenu}
+  <CodeMenu
+    pos={codeMenu.pos}
+    label={codeMenu.account.provider.method === "hotp" ? "Copy code and advance counter" : "Copy code"}
+    oncopy={() => copy(codeMenu!.account)}
+    onclose={() => (codeMenu = null)}
   />
 {/if}
 

@@ -4,7 +4,7 @@ Run through tests/e2e/run.sh (sets up an isolated environment). Drives the real
 app via WebKitWebDriver; codes are checked against oathtool.
 
 Regression cases (behaviour that must not change): codes match oathtool, click
-copies, HOTP advances on copy, multi-term search, empty state, lock hides codes.
+copies, HOTP advances on copy, codes can be selected and copied (Ctrl+C, right-click menu), multi-term search, empty state, lock hides codes.
 Feature cases: pin (button, Ctrl+D), Alt+Up/Down incl. bounds, drag within a
 group, group drag with edge auto-scroll, save failure reverts, persistence
 across restart.
@@ -128,6 +128,38 @@ class App:
         )
         time.sleep(0.6)
 
+    def pointer(self, x, y, actions):
+        """Real pointer input (not synthetic events), so the engine does its own hit-testing and selection."""
+        req("POST", self.s + "/actions", {"actions": [{
+            "type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
+            "actions": [{"type": "pointerMove", "duration": 0, "x": int(x), "y": int(y)}, *actions],
+        }]})
+        time.sleep(0.4)
+
+    def ctrl(self, key):
+        req("POST", self.s + "/actions", {"actions": [{"type": "key", "id": "kbd", "actions": [
+            {"type": "keyDown", "value": "\ue009"}, {"type": "keyDown", "value": key},
+            {"type": "keyUp", "value": key}, {"type": "keyUp", "value": "\ue009"},
+        ]}]})
+        time.sleep(0.4)
+
+    def clipboard(self):
+        """What the system clipboard holds: paste it into the search field with a real Ctrl+V."""
+        self.js("const i=document.querySelector('input[type=search]');i.focus();i.select()")
+        self.ctrl("v")
+        got = self.js("return document.querySelector('input[type=search]').value")
+        self.set_value("input[type=search]", "")
+        time.sleep(0.3)
+        return got
+
+    def code_box(self, label):
+        """Client rect of the code text: [left, top, right, bottom]."""
+        return self.js(
+            "const c=document.querySelector(`[data-account-id=\"${arguments[0]}\"] .code`);c.scrollIntoView({block:'center'});"
+            "const g=document.createRange();g.selectNodeContents(c);const r=g.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]",
+            self.row_id(label),
+        )
+
     def code_of(self, label):
         return self.js(
             "const r=[...document.querySelectorAll('[data-account-id]')].find(r=>r.querySelector('.name').innerText.trim()===arguments[0]);"
@@ -219,6 +251,82 @@ def regression(app):
     check("No results" in app.text(), "no-results message")
     app.set_value("input[type=search]", "")
     time.sleep(0.4)
+
+
+DOWN, UP = {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}
+RDOWN, RUP = {"type": "pointerDown", "button": 2}, {"type": "pointerUp", "button": 2}
+
+
+def fresh_period():
+    """Wait until a TOTP code has time left, so it can't roll over mid-test."""
+    left = 30 - time.time() % 30
+    if left < 12:
+        time.sleep(left + 1)
+
+
+def select_and_copy(app):
+    print("select a code, Ctrl+C, right-click menu")
+    selected = lambda: app.js("return getSelection().toString().replace(/\\s/g, '')")
+    toasted = lambda: "Code copied" in app.text()
+
+    def click_menu(scope=""):
+        x, y = app.js(f"const r=document.querySelector('{scope} .menu [role=menuitem]').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]")
+        app.pointer(x, y, [DOWN, UP])
+
+    app.wait(lambda: not toasted(), "earlier toast gone")
+    fresh_period()
+    x0, y0, x1, y1 = app.code_box("a1")
+    x, y = (x0 + x1) / 2, (y0 + y1) / 2
+    code = app.code_of("a1")
+    app.pointer(x0 + 1, y, [DOWN, {"type": "pointerMove", "duration": 200, "x": int(x1 + 4), "y": int(y)}, UP])
+    time.sleep(0.6)  # the countdown re-renders the row; the selection has to survive it
+    check(selected() == code, "dragging over a code selects it")
+    check(not toasted(), "drag-select does not copy by itself")
+    app.ctrl("c")
+    check(app.clipboard() == code, "Ctrl+C copies the selected code without the space")
+
+    fresh_period()
+    code = app.code_of("a2")
+    bx = app.code_box("a2")
+    app.pointer((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2, [DOWN, UP])
+    check(app.clipboard() == code, "one click on a code still copies it")
+
+    fresh_period()
+    code = app.code_of("a1")
+    app.focus_row("a1")
+    app.ctrl("c")
+    check(app.clipboard() == code, "Ctrl+C with nothing selected copies the focused account's code")
+
+    fresh_period()
+    code = app.code_of("a3")
+    bx = app.code_box("a3")
+    app.pointer((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2, [RDOWN, RUP])
+    check(app.js("return document.querySelector('.menu')?.innerText.trim()") == "Copy code", "right-click opens the menu")
+    app.shot("code-menu")
+    click_menu()
+    check(app.js("return document.querySelector('.menu')") is None, "menu closes after copying")
+    check(app.clipboard() == code, "menu item copies the code")
+
+    before = app.code_of("bob")
+    n = next(i for i in range(10) if oath(HOTP[2], "-c", str(i)) == before)
+    bx = app.code_box("bob")
+    app.pointer((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2, [DOWN, UP, DOWN, UP])
+    time.sleep(0.6)
+    check(app.code_of("bob") == oath(HOTP[2], "-c", str(n + 1)), "double-click advances HOTP once, not twice")
+
+    # In Account Details the menu has to work inside the modal dialog.
+    app.js("document.querySelector(`[data-account-id=\"${arguments[0]}\"] button[aria-label^=Details]`).click()", app.row_id("bob"))
+    time.sleep(0.5)
+    code = app.code_of("bob")
+    dx, dy = app.js("const r=document.querySelector('dialog .code').getBoundingClientRect();return [r.left+20,r.top+r.height/2]")
+    app.pointer(dx, dy, [RDOWN, RUP])
+    app.shot("details-menu")
+    click_menu("dialog")
+    time.sleep(0.6)
+    check(app.js("return document.querySelector('dialog input[type=number]').value") == str(n + 2), "details show the advanced counter")
+    app.js("document.querySelector('dialog button[aria-label=Close]').click()")
+    time.sleep(0.5)
+    check(app.clipboard() == code, "menu copies in Account Details")
 
 
 def pins_and_keyboard(app):
@@ -422,6 +530,7 @@ def main():
     try:
         first_run(app)
         regression(app)
+        select_and_copy(app)
         pins_and_keyboard(app)
         dragging(app)
         save_failure(app)

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Account, Code } from "../lib/api";
+  import { selectedCode, selectWhole } from "../lib/codeSelection";
   import ProviderIcon from "./ProviderIcon.svelte";
   import Ring from "./Ring.svelte";
 
@@ -11,6 +12,7 @@
     showProvider = false,
     draggable = false,
     oncopy,
+    onmenu,
     onopen,
     ontogglepin,
     ondragstart,
@@ -24,16 +26,32 @@
     /** False while searching (D6). */
     draggable?: boolean;
     oncopy: () => void;
+    /** Right-click, Menu key or Shift+F10 anywhere on the row. */
+    onmenu: (e: MouseEvent) => void;
     onopen: () => void;
     ontogglepin: () => void;
     ondragstart: (e: PointerEvent) => void;
   } = $props();
 
   const remaining = $derived(code?.valid_until ? Math.max(0, code.valid_until - now) : null);
+  const copyTitle = $derived(account.provider.method === "hotp" ? "Copy and advance counter" : "Copy code");
   const label = $derived(showProvider ? `${account.provider.name} · ${account.name}` : account.name);
+
+  /** A click copies, but the click that ends a drag-select or belongs to a double-click must not. */
+  function clickCode(e: MouseEvent) {
+    if (e.detail > 1 || selectedCode()) return;
+    oncopy();
+  }
+
+  function openMenu(e: MouseEvent) {
+    if (!code?.code) return;
+    e.preventDefault();
+    onmenu(e);
+  }
 </script>
 
-<div class="row item" data-account-id={account.id}>
+<!-- svelte-ignore a11y_no_static_element_interactions (keyboard users reach the menu from the focused buttons) -->
+<div class="row item" data-account-id={account.id} oncontextmenu={openMenu}>
   {#if draggable}
     <button
       class="handle reveal"
@@ -49,16 +67,36 @@
     <span class="handle-space" aria-hidden="true"></span>
   {/if}
   <ProviderIcon provider={account.provider} icon={account.icon} size={32} />
-  <button class="main grow" onclick={oncopy} title={account.provider.method === "hotp" ? "Copy and advance counter" : "Copy code"} disabled={!code?.code}>
-    <span class="name">
-      {#if showProvider}<span class="prov">{account.provider.name}</span> · {account.name}{:else}{account.name}{/if}
-    </span>
+  <!-- The code sits beside the button, not in it: text inside a button can't be selected. -->
+  <div class="body grow">
+    <button
+      class="main"
+      onclick={oncopy}
+      title={copyTitle}
+      disabled={!code?.code}
+      aria-labelledby={`name-${account.id} code-${account.id}`}
+    >
+      <span class="name" id={`name-${account.id}`}>
+        {#if showProvider}<span class="prov">{account.provider.name}</span> · {account.name}{:else}{account.name}{/if}
+      </span>
+    </button>
     {#if code?.code}
-      <span class="code mono" class:soon={remaining !== null && remaining < 5}>{code.code}</span>
+      <!-- tabindex -1: clicking focuses the row, so Ctrl+C still works after the code rolls over. -->
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the button above is the keyboard way) -->
+      <span
+        class="code mono"
+        class:soon={remaining !== null && remaining < 5}
+        id={`code-${account.id}`}
+        data-code-id={account.id}
+        tabindex="-1"
+        title={copyTitle}
+        onclick={clickCode}
+        ondblclick={selectWhole}>{code.code}</span
+      >
     {:else}
-      <span class="missing small">{code?.error ?? "…"}</span>
+      <span class="missing small" id={`code-${account.id}`}>{code?.error ?? "…"}</span>
     {/if}
-  </button>
+  </div>
   <button
     class="icon pin"
     class:reveal={!pinned}
@@ -119,19 +157,32 @@
     background: transparent;
     color: var(--text);
   }
-  .main {
+  .body {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
+    min-width: 0;
+    border-radius: 8px;
+  }
+  .body:has(.main:hover:not(:disabled), .code:hover) {
+    background: var(--surface-2);
+  }
+  .main {
+    display: block;
+    width: 100%;
     border: none;
     background: transparent;
-    padding: 2px 6px;
+    padding: 2px 6px 0;
     text-align: left;
+  }
+  .main:hover:not(:disabled) {
+    background: transparent;
   }
   .main:disabled {
     opacity: 1;
   }
   .name {
+    display: block;
     font-size: 14px;
     color: var(--muted);
     overflow: hidden;
@@ -147,11 +198,17 @@
     font-weight: 600;
     letter-spacing: 0.04em;
     color: var(--accent);
+    padding: 0 6px 2px;
+    cursor: text;
+    -webkit-user-select: text;
+    user-select: text;
+    outline: none;
   }
   .code.soon {
     color: var(--danger);
   }
   .missing {
+    padding: 0 6px 2px;
     color: var(--danger);
   }
   .ctr {
