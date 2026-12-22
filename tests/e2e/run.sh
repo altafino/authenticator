@@ -22,7 +22,8 @@ fi
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -z "${E2E_IN_DBUS:-}" ]; then
   E2E_IN_DBUS=1 E2E_NO_BUILD=1 exec dbus-run-session -- "$0"
 fi
-if pgrep -x altafino-authen >/dev/null || pgrep -x authenticator >/dev/null; then
+# On a private bus (E2E_IN_DBUS) a running copy cannot interfere.
+if [ -z "${E2E_IN_DBUS:-}" ] && { pgrep -x altafino-authen >/dev/null || pgrep -x authenticator >/dev/null; }; then
   echo "Close the running Authenticator first: single-instance would hand the test launch to it." >&2
   exit 1
 fi

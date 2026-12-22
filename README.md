@@ -22,7 +22,7 @@ to macOS and Windows.
 ## Features
 
 - **Codes**: TOTP, HOTP and Steam, with SHA-1/256/512, grouped by provider, with a countdown ring showing the seconds
-  left. Click a code to copy it.
+  left. Click a code to copy it, right-click for a copy menu, or select it and press <kbd>Ctrl</kbd>+<kbd>C</kbd>.
 - **Pin and reorder**: pin accounts to the top, and drag accounts or whole groups into the order you want.
 - **Add accounts** by hand, from an `otpauth://` link, a QR image, a screenshot (Linux), the camera, or a Google
   Authenticator migration QR.
@@ -75,6 +75,7 @@ location, or any other file.
 |---|---|
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Search |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | Add account |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selected code, or the focused account's code |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Pin or unpin the focused account |
 | <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd> | Move the focused account or group |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Lock |
