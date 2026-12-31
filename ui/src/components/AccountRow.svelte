@@ -37,10 +37,19 @@
   const copyTitle = $derived(account.provider.method === "hotp" ? "Copy and advance counter" : "Copy code");
   const label = $derived(showProvider ? `${account.provider.name} · ${account.name}` : account.name);
 
+  /** A hand moves this many px while clicking. Further than that is a drag. */
+  const WOBBLE = 5;
+  /** Where the mouse went down. From mousedown: WebKitGTK can skip pointerdown after a right-click. */
+  let down = { x: 0, y: 0 };
+
   /** A click copies, but the click that ends a drag-select or belongs to a double-click must not. */
   function clickBody(e: MouseEvent) {
-    if (!code?.code || e.detail > 1 || selectedCode()) return;
+    if (!code?.code || e.detail > 1) return;
     if ((e.target as HTMLElement).closest(".main")) return; // the button copies by itself
+    if (selectedCode()) {
+      if (e.shiftKey || Math.hypot(e.clientX - down.x, e.clientY - down.y) > WOBBLE) return;
+      window.getSelection()?.removeAllRanges(); // a digit the wobble selected by accident
+    }
     oncopy();
   }
 
@@ -70,7 +79,13 @@
   <ProviderIcon provider={account.provider} icon={account.icon} size={32} />
   <!-- The code sits beside the button, not in it: text inside a button can't be selected. -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the button is the keyboard way) -->
-  <div class="body grow" class:copyable={!!code?.code} title={code?.code ? copyTitle : undefined} onclick={clickBody}>
+  <div
+    class="body grow"
+    class:copyable={!!code?.code}
+    title={code?.code ? copyTitle : undefined}
+    onmousedown={(e) => (down = { x: e.clientX, y: e.clientY })}
+    onclick={clickBody}
+  >
     <button
       class="main"
       onclick={oncopy}

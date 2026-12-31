@@ -1,6 +1,5 @@
 <script lang="ts">
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { api, errorText, type AboutInfo, type InstallKind, type UpdateCheck } from "../lib/api";
   import { toast } from "../lib/stores.svelte";
   import Modal from "./Modal.svelte";
@@ -82,7 +81,7 @@
     ];
     if (store) lines.push(`Secret store: ${store}`);
     try {
-      await writeText(lines.join("\n"));
+      await api.copyText(lines.join("\n"));
       toast("Details copied");
     } catch (e) {
       toast(`Couldn't copy: ${errorText(e)}`, "error");

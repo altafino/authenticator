@@ -11,6 +11,7 @@ cd "$(dirname "$0")/../.."
 
 command -v WebKitWebDriver >/dev/null || { echo "WebKitWebDriver not found (webkit2gtk-4.1 driver package)" >&2; exit 1; }
 command -v oathtool >/dev/null || { echo "oathtool not found (oath-toolkit)" >&2; exit 1; }
+command -v xclip >/dev/null || { echo "xclip not found (xclip)" >&2; exit 1; }
 
 if [ -z "${E2E_NO_BUILD:-}" ]; then
   pnpm --dir ui build >/dev/null

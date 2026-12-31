@@ -4,7 +4,8 @@ Run through tests/e2e/run.sh (sets up an isolated environment). Drives the real
 app via WebKitWebDriver; codes are checked against oathtool.
 
 Regression cases (behaviour that must not change): codes match oathtool, click
-copies, HOTP advances on copy, codes can be selected and copied (Ctrl+C, right-click menu), multi-term search, empty state, lock hides codes.
+copies, HOTP advances on copy, codes can be selected and copied (Ctrl+C, right-click menu), copies paste in every
+offered format, a wobbly click still copies, multi-term search, empty state, lock hides codes.
 Feature cases: pin (button, Ctrl+D), Alt+Up/Down incl. bounds, drag within a
 group, group drag with edge auto-scroll, save failure reverts, persistence
 across restart.
@@ -152,6 +153,11 @@ class App:
         time.sleep(0.3)
         return got
 
+    def clipboard_formats(self):
+        """What other programs get: {format: text} for every text format on offer. Each program picks its own."""
+        read = lambda t: subprocess.run(["xclip", "-o", "-selection", "clipboard", "-t", t], capture_output=True, text=True, timeout=10).stdout
+        return {t: read(t) for t in read("TARGETS").split() if t.startswith("text/plain") or t in ("UTF8_STRING", "STRING", "TEXT")}
+
     def code_box(self, label):
         """Client rect of the code text: [left, top, right, bottom]."""
         return self.js(
@@ -169,8 +175,12 @@ class App:
 
     def drag(self, handle_js, target_y_js, hold=0.0):
         """Synthesize a pointer drag from a handle to a viewport y."""
+        # The real pointer rests where the last test left it, and WebKit reports it again when the
+        # layout under it changes. Keep that out of the synthetic drag.
         self.js(
             f"""
+            window.__quiet = e => {{ if (e.isTrusted) e.stopImmediatePropagation(); }};
+            window.addEventListener('pointermove', window.__quiet, true);
             const h = {handle_js};
             h.scrollIntoView({{block: 'center'}});
             const r = h.getBoundingClientRect();
@@ -181,7 +191,7 @@ class App:
             window.dispatchEvent(new PointerEvent('pointermove', {{clientX: x, clientY: {target_y_js}, pointerId: 7}}));"""
         )
         time.sleep(hold or 0.3)
-        self.js(f"window.dispatchEvent(new PointerEvent('pointerup', {{clientX: window.__dragX, clientY: {target_y_js}, pointerId: 7}}))")
+        self.js(f"window.dispatchEvent(new PointerEvent('pointerup', {{clientX: window.__dragX, clientY: {target_y_js}, pointerId: 7}}));window.removeEventListener('pointermove', window.__quiet, true)")
         time.sleep(0.8)
 
 
@@ -333,6 +343,56 @@ def select_and_copy(app):
     app.js("document.querySelector('dialog button[aria-label=Close]').click()")
     time.sleep(0.5)
     check(app.clipboard() == code, "menu copies in Account Details")
+
+
+def paste_elsewhere(app):
+    """A copy only counts if every format it offers can be pasted. Reading one default format hid a real bug."""
+    print("paste into other programs")
+
+    def pasteable(text, msg):
+        got = app.clipboard_formats()
+        check(got and all(v == text for v in got.values()), f"{msg} (got {got})" if set(got.values()) != {text} else msg)
+
+    fresh_period()
+    bx = app.code_box("a2")
+    app.pointer((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2, [DOWN, UP])
+    pasteable(app.code_of("a2"), "a clicked code pastes in every offered format")
+
+    app.focus_row("a1")
+    app.ctrl("c")
+    pasteable(app.code_of("a1"), "so does Ctrl+C on the focused account")
+
+    bx = app.code_box("b1")
+    y = (bx[1] + bx[3]) / 2
+    app.pointer(bx[0] + 1, y, [DOWN, {"type": "pointerMove", "duration": 200, "x": int(bx[2] + 4), "y": int(y)}, UP])
+    app.ctrl("c")
+    pasteable(app.code_of("b1"), "so does Ctrl+C on a selected code")
+
+    app.js("document.querySelector(`[data-account-id=\"${arguments[0]}\"] button[aria-label^=Details]`).click()", app.row_id("a1"))
+    app.wait_text("Show QR code and secret")
+    app.click_text("Show QR code and secret")
+    app.wait_text("Copy secret")
+    app.click_text("Copy secret")
+    pasteable(SECRETS[("Alpha", "a1")], "so does a copied secret")
+    app.js("document.querySelector('dialog button[aria-label=Close]').click()")
+    time.sleep(0.5)
+
+
+def wobbly_click(app):
+    """A hand moves a little while clicking. Crossing the middle of a digit selects it, but it is still a click."""
+    print("a click that wobbles")
+    app.wait(lambda: "copied" not in app.text(), "earlier toast gone")
+    fresh_period()
+    code = app.code_of("a3")
+    app.code_box("a3")  # scrolls it into view
+    x, y = app.js(
+        "const n=document.querySelector(`[data-account-id=\"${arguments[0]}\"] .code`).firstChild;const g=document.createRange();"
+        "g.setStart(n,1);g.setEnd(n,2);const r=g.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]",
+        app.row_id("a3"),
+    )
+    app.pointer(x - 2, y, [DOWN, {"type": "pointerMove", "duration": 50, "x": int(x - 2) + 4, "y": int(y)}, UP])
+    check(app.js("return getSelection().toString()") == "", "no stray digit stays selected")
+    check("Code copied" in app.text() and app.clipboard() == code, "a click that moves 4 px still copies the code")
 
 
 def pins_and_keyboard(app):
@@ -537,6 +597,8 @@ def main():
         first_run(app)
         regression(app)
         select_and_copy(app)
+        paste_elsewhere(app)
+        wobbly_click(app)
         pins_and_keyboard(app)
         dragging(app)
         save_failure(app)

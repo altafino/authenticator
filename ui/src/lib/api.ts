@@ -196,6 +196,8 @@ export const api = {
     invoke<Scanned>("scan_rgba", { width, height, rgba }),
   scanFrame: (width: number, height: number, b64: string) =>
     invoke<Scanned | null>("scan_frame", { width, height, b64 }),
+  /** Use this, not the clipboard plugin: see src-tauri/src/clipboard.rs. */
+  copyText: (text: string) => invoke<void>("copy_text", { text }),
   scanScreenshot: () => invoke<Scanned>("scan_screenshot"),
   restoreFormats: () => invoke<FormatInfo[]>("restore_formats"),
   importFile: (path: string, format: string | null, password: string | null) =>

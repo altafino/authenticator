@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, errorText, type Account, type AccountsView, type Code, type Section } from "../lib/api";
   import { ui, refreshInfo, toast, toastError } from "../lib/stores.svelte";
@@ -133,7 +132,7 @@
     const c = codes[a.id];
     if (!c?.code) return;
     try {
-      await writeText(c.code.replace(/\s/g, ""));
+      await api.copyText(c.code.replace(/\s/g, ""));
       await copied(a);
     } catch (e) {
       toastError(e);

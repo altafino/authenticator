@@ -1,5 +1,6 @@
 //! Tauri shell for altafino/authenticator. All logic lives in `authenticator-core`.
 
+mod clipboard;
 mod commands;
 mod layout;
 mod qr;
@@ -30,6 +31,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            clipboard::copy_text,
             commands::app_info,
             commands::choose_db,
             commands::save_settings,
@@ -68,6 +70,11 @@ pub fn run() {
             update::about_info,
             update::check_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                clipboard::hand_over();
+            }
+        });
 }

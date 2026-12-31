@@ -1,5 +1,15 @@
 # Release notes
 
+## v0.4.1 (2026-12-31)
+
+### Fixed
+- **Empty paste after "Code copied" (Linux).** Copies were offered in three text formats, but only one of them could be
+  pasted, so it depended on the program you pasted into. Codes, secrets, links and the About details now paste in all of
+  them.
+- **Copying on Wayland without X11**, which is how the Flatpak runs there: clicking a code could not copy at all.
+- **Clicks that did nothing.** If the mouse moved slightly while clicking a code, the click was taken for a text
+  selection and nothing was copied (since v0.4.0). Movement of up to 5 pixels now counts as a click.
+
 ## v0.4.0 (2026-12-22)
 
 ### Added
