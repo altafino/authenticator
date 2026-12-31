@@ -115,7 +115,7 @@ Run `make` on its own to list every command.
 | `make dev-safe` | Run with hot reload and throw-away data. Use this instead of `make dev` unless you mean to touch your real data |
 | `make test` | All Rust tests. `make test DB=<copy of a GNOME db>` also runs the DB tests against it |
 | `make check` | Type-check the UI (svelte-check) and lint the Rust code (clippy) |
-| `make e2e` | End-to-end tests driving the real app through WebKitWebDriver (Linux; needs `webkit2gtk-driver` and `oathtool`) |
+| `make e2e` | End-to-end tests driving the real app through WebKitWebDriver (Linux; needs `webkit2gtk-driver`, `oathtool` and `xclip`) |
 | `make fmt` | Format the Rust code |
 | `make install` | Build the current commit as a pacman package and install it (Arch/Manjaro) |
 

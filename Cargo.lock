@@ -312,6 +312,7 @@ dependencies = [
  "authenticator-core",
  "authenticator-favicon",
  "base64 0.22.1",
+ "gtk",
  "image",
  "qrcode",
  "reqwest",

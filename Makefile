@@ -104,9 +104,10 @@ test: ## Run all Rust tests (add DB=<copy of a GNOME db> to test against it)
 	@$(call ok,"All tests passed")
 
 .PHONY: e2e
-e2e: ui/node_modules ## Run the end-to-end UI tests (Linux; needs WebKitWebDriver + oathtool; isolated data)
+e2e: ui/node_modules ## Run the end-to-end UI tests (Linux; needs WebKitWebDriver + oathtool + xclip; isolated data)
 	@$(call need,WebKitWebDriver,install the WebKitGTK WebDriver (Arch: webkit2gtk-4.1, Debian/Ubuntu: webkit2gtk-driver))
 	@$(call need,oathtool,install oath-toolkit)
+	@$(call need,xclip,install xclip)
 	@$(call say,"Running end-to-end tests…")
 	@tests/e2e/run.sh
 	@$(call ok,"End-to-end tests passed")

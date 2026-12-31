@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { api, type Account, type Code, type Provider } from "../lib/api";
@@ -215,8 +214,8 @@
           <img src={qrUrl} alt="QR code for this account" width="220" height="220" />
           <code class="mono small secret">{secret.secret}</code>
           <div class="row">
-            <button onclick={() => writeText(secret!.secret).then(() => toast("Secret copied"))}>Copy secret</button>
-            <button onclick={() => writeText(secret!.uri).then(() => toast("Link copied"))}>Copy otpauth link</button>
+            <button onclick={() => api.copyText(secret!.secret).then(() => toast("Secret copied"))}>Copy secret</button>
+            <button onclick={() => api.copyText(secret!.uri).then(() => toast("Link copied"))}>Copy otpauth link</button>
             <button onclick={() => (secret = null)}>Hide</button>
           </div>
         </div>
